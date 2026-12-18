@@ -113,7 +113,8 @@ def history(active):
         db.row_factory = sqlite3.Row
         rows = [dict(row) for row in db.execute("SELECT rowid AS id, * FROM runs ORDER BY updated DESC, rowid DESC")]
     for row in rows:
-        if row.pop("task") not in active and row["status"] in ("Đang chạy", "Đang đăng xuất"):
+        row["active"] = row.pop("task") in active
+        if not row["active"] and row["status"] in ("Đang chạy", "Đang đăng xuất"):
             row["status"] = "Đã dừng"
     return rows
 

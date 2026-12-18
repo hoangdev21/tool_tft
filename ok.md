@@ -22,10 +22,11 @@ Set-Location 'Y:\tool\tool'
 Dưới nhật ký của mỗi máy có ba nút. Đối chiếu cổng ADB trong hộp xác nhận với máy muốn điều khiển.
 
 - **Bắt đầu** mở ô nhập tên cho riêng máy đã chọn.
+- **Tạm dừng** thay cho **Bắt đầu** khi máy đang chạy. Bạn cũng có thể bấm nút này trên dòng tài khoản đang chạy ở thẻ **Tài khoản**. Bot hoàn tất lệnh đã gửi, giữ tiến độ và chờ. **Tiếp tục** quét lại màn hình rồi thực hiện bước kế tiếp. Ví dụ, nếu bot đã mua XP 15/20 lần và vẫn ở trong trận, bot tiếp tục từ lần 16. Trận đấu và thời gian trong game vẫn chạy khi bot tạm dừng.
 - **Kết thúc** dừng bot trên máy đó, giữ tài khoản đăng nhập và tiến độ. Nút này không thoát trận hoặc tắt giả lập.
 - **Đăng xuất** dùng được cả khi máy đang chạy lẫn khi đã dừng. Hãy về sảnh, bấm nút rồi xác nhận. Tool dừng riêng máy này, mở Cài đặt và chờ thấy màn hình đăng nhập. Nếu chưa nhận diện được, tool báo **Chưa xác nhận đăng xuất**. Máy không tự nhận lượt khác khi đăng xuất bằng nút này.
 
-Thanh trên cùng điều khiển cả nhóm. **Bắt đầu tất cả** dùng khi chưa máy nào chạy và tự đọc nhiệm vụ trên từng máy. Nút tạm dừng và nút dừng chung áp dụng cho các máy đang hoạt động. Khi tạm dừng chung, bạn vẫn có thể kết thúc từng máy.
+Thanh trên cùng điều khiển cả nhóm. **Bắt đầu tất cả** dùng khi chưa máy nào chạy và tự đọc nhiệm vụ trên từng máy. Khi tạm dừng chung, bạn vẫn có thể kết thúc từng máy. Khi tiếp tục cả nhóm, máy đã tạm dừng riêng vẫn chờ bạn bấm **Tiếp tục** trên máy đó.
 
 ## Lưu user theo từng máy
 

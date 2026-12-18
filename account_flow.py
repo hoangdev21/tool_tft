@@ -47,12 +47,12 @@ class Handoff:
         opened = saw_form = False
         ready_frames = 0
         while not tool.should_stop(bot):
-            if tool.PAUSE_BOT:
+            if tool.is_paused(bot):
                 bot.sleep_and_check(.2)
                 continue
             if bot.chup():
                 screen, pos = account_screen(bot.screen_img)
-                if tool.should_stop(bot) or tool.PAUSE_BOT:
+                if tool.should_stop(bot) or tool.is_paused(bot):
                     continue
                 if wake.is_set():
                     if not screen:
@@ -60,8 +60,10 @@ class Handoff:
                     wake = threading.Event()
                     self.phase("Chờ đăng nhập", wake)
                     bot.log("Vẫn ở màn hình đăng nhập. Hãy đăng nhập Riot trước khi xác nhận.")
-                if screen == "entry" and not opened and not tool.PAUSE_BOT and not tool.should_stop(bot):
-                    bot.click(*pos)
+                if screen == "entry" and not opened and not tool.is_paused(bot) and not tool.should_stop(bot):
+                    if bot.click(*pos) is False:
+                        bot.sleep_and_check(.5)
+                        continue
                     opened = True
                     bot.log("Đã mở Đăng nhập. Bạn nhập thông tin trực tiếp trong Riot.")
                 if screen == "form" and not saw_form:
@@ -71,7 +73,7 @@ class Handoff:
                     reconnect_target(bot.screen_img) or any(
                         bot.tim_vi_tri_anh(t, .78, re_capture=False) for t in ("choi.png", "batdau.png")))
                 ready_frames = ready_frames + 1 if ready else 0
-                if ready_frames >= 2 and not tool.PAUSE_BOT:
+                if ready_frames >= 2 and not tool.is_paused(bot):
                     bot.log("Đã nhận diện TFT sau đăng nhập.")
                     return not tool.should_stop(bot)
             else:
@@ -87,18 +89,20 @@ class Handoff:
         for _ in range(0 if resume else 9):
             if tool.should_stop(bot):
                 return False
-            if tool.PAUSE_BOT:
+            if tool.is_paused(bot):
                 bot.sleep_and_check(.2)
                 continue
             if bot.chup():
                 if account_screen(bot.screen_img)[0]:
                     return True
                 action, pos = logout_target(bot, actions)
-                if pos and action not in actions and not tool.should_stop(bot) and not tool.PAUSE_BOT:
+                if pos and action not in actions and not tool.should_stop(bot) and not tool.is_paused(bot):
+                    if bot.click(*pos) is False:
+                        bot.sleep_and_check(.5)
+                        continue
                     actions.add(action)
                     bot.log({"replay": "CHƠI LẠI để về phòng chờ", "settings": "Mở Cài đặt",
                              "logout": "Đăng xuất"}[action])
-                    bot.click(*pos)
             bot.sleep_and_check(1.2)
         if standalone:
             bot.log("Chưa thấy màn hình đăng nhập. Hãy về sảnh và thử Đăng xuất lại.")
@@ -107,7 +111,7 @@ class Handoff:
         self.phase("Chờ đăng xuất", wake)
         bot.log("Hãy đăng xuất trên giả lập. Tool sẽ chờ màn hình đăng nhập hoặc xác nhận của bạn.")
         while not tool.should_stop(bot):
-            if not tool.PAUSE_BOT and (wake.is_set() or (bot.chup() and account_screen(bot.screen_img)[0])):
+            if not tool.is_paused(bot) and (wake.is_set() or (bot.chup() and account_screen(bot.screen_img)[0])):
                 return True
             bot.sleep_and_check(1.5)
         return False

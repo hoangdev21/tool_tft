@@ -1,14 +1,14 @@
 import React, {useState} from 'react'
-import {Search, CheckCircle2, CircleStop, Activity, AlertCircle, LogOut, UsersRound} from 'lucide-react'
+import {Search, CheckCircle2, CircleStop, Activity, AlertCircle, LogOut, UsersRound, Pause, Play} from 'lucide-react'
 
-const groups = ['Tất cả', 'Đang chạy', 'Hoàn tất', 'Đã dừng', 'Lỗi']
-const icons = [null, Activity, CheckCircle2, CircleStop, AlertCircle]
+const groups = ['Tất cả', 'Đang chạy', 'Hoàn tất', 'Đã dừng', 'Lỗi', 'Tạm dừng']
+const icons = [null, Activity, CheckCircle2, CircleStop, AlertCircle, Pause]
 const hues = [187, 38, 267, 146, 333, 211, 77, 12]
-const groupOf = s => s === 'done' ? 2 : s === 'Đã dừng' ? 3 : s.startsWith('Lỗi') ? 4 : 1
+const groupOf = s => s === 'Tạm dừng' ? 5 : s === 'done' ? 2 : s === 'Đã dừng' ? 3 : s.startsWith('Lỗi') ? 4 : 1
 const clock = new Intl.DateTimeFormat('vi-VN', {hour:'2-digit', minute:'2-digit'})
 const date = new Intl.DateTimeFormat('vi-VN', {day:'2-digit',month:'2-digit',year:'numeric'})
 
-export default function AccountHistory({rows}){
+export default function AccountHistory({rows,machines,paused,stopping,onPause}){
   const [filter,setFilter]=useState(0)
   const [query,setQuery]=useState('')
   // Creation order stays fixed even when a run moves up after a match.
@@ -17,7 +17,12 @@ export default function AccountHistory({rows}){
     if(!names.has(name)) names.set(name,names.size)
   }
   const needle=query.trim().toLowerCase()
-  const matches=rows.filter(r=>r.name.toLowerCase().includes(needle)||r.device.includes(needle))
+  const matches=rows.filter(r=>r.name.toLowerCase().includes(needle)||r.device.includes(needle)).map(row=>{
+    const m=machines[row.device]
+    if(!row.active||!m?.active||m.name!==row.name||['Đang dừng','Dừng để đăng xuất'].includes(m.status))return row
+    if(!m.paused&&(row.status!=='Đang chạy'||m.status==='Đang đăng xuất'))return row
+    return {...row,canPause:true,status:paused||m.paused?'Tạm dừng':row.status}
+  })
   const counts=groups.map((_,i)=>i?matches.filter(r=>groupOf(r.status)===i).length:matches.length)
   const visible=matches.filter(r=>!filter||groupOf(r.status)===filter)
   const totalGames=visible.reduce((sum,r)=>sum+r.games,0)
@@ -32,7 +37,7 @@ export default function AccountHistory({rows}){
         </label>
       </div>
       <div className="historyFilters" role="group" aria-label="Lọc lượt chạy">
-        {groups.map((label,i)=>i===4&&!counts[i]&&filter!==i?null:
+        {groups.map((label,i)=>i>=4&&!counts[i]&&filter!==i?null:
           <button key={label} className={'state'+i} aria-pressed={filter===i} onClick={()=>setFilter(i)}>
             {label}<span>{counts[i]}</span>
           </button>)}
@@ -54,7 +59,15 @@ export default function AccountHistory({rows}){
               <><span><strong>{row.games}</strong> / {row.target} trận</span>
                 <progress aria-label={'Tiến độ '+row.name} value={row.games} max={row.target}/></>:
               <span>{row.status==='done'||row.status==='Đang đăng xuất'?'Đã đủ 20/20':'Chưa đặt'}</span>}</div>
-            <span className={'runState state'+group}><Icon size={16}/>{row.status}</span>
+            <div className="runControls">
+              <span className={'runState state'+group}><Icon size={16}/>{row.status}</span>
+              {row.canPause&&<button className="historyPause" disabled={paused||stopping}
+                title={paused?'Hãy tiếp tục cả nhóm trên thẻ Theo dõi':row.device}
+                aria-label={(group===5?'Tiếp tục ':'Tạm dừng ')+row.name+' '+row.device}
+                onClick={()=>onPause(row.device)}>
+                {group===5?<><Play size={13}/>Tiếp tục</>:<><Pause size={13}/>Tạm dừng</>}
+              </button>}
+            </div>
             <time dateTime={updated.toISOString()}>{clock.format(updated)}<small>{date.format(updated)}</small></time>
           </li>
         })}

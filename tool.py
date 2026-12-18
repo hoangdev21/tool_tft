@@ -73,9 +73,15 @@ def should_stop(bot):
     return STOP_BOT or (isinstance(event, threading.Event) and event.is_set())
 
 
+def is_paused(bot):
+    event = getattr(bot, "pause_event", None)
+    return PAUSE_BOT or (isinstance(event, threading.Event) and event.is_set())
+
+
 class AutoBot:
     def __init__(self, port, tab_index, log_callback=None, config=None):
         self.stop_event = (config or {}).get('stop_event')
+        self.pause_event = (config or {}).get('pause_event')
         self.port = port
         self.sotran = 0
         self.tab_index = tab_index
@@ -353,31 +359,27 @@ class AutoBot:
         return False
 
     def sleep_and_check(self, seconds):
-        # Chia nhỏ thời gian ngủ ra để check liên tục (cứ mỗi 0.5s)
-        steps = int(seconds / 0.5)
-        for _ in range(steps):
-            if should_stop(self): return
-            while PAUSE_BOT and not should_stop(self):
-                time.sleep(1)
-            time.sleep(0.5)
-        
-        # Ngủ bù phần dư còn lại
-        remain = seconds - (steps * 0.5)
-        if remain > 0:
-            if should_stop(self): return
-            while PAUSE_BOT and not should_stop(self):
-                time.sleep(1)
-            time.sleep(remain)
+        deadline = time.monotonic() + seconds
+        while not should_stop(self):
+            if is_paused(self):
+                time.sleep(.1)
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(.2, remaining))
 
     def click(self, x, y, duration=150):
-        if should_stop(self):
-            return
+        if should_stop(self) or is_paused(self):
+            return False
         # Click dạng vuốt tại chỗ giúp an toàn và ít bị miss thao tác hơn
-        run_adb(["-s", self.port, "shell", "input", "swipe", str(x), str(y), str(x), str(y), str(duration)])
-        self.sleep_and_check(0.2)
+        result = run_adb(["-s", self.port, "shell", "input", "swipe", str(x), str(y), str(x), str(y), str(duration)])
+        # Finish the in-flight tap before pausing so the caller can save its step.
+        time.sleep(.2)
+        return result.returncode == 0
 
     def vuot(self, start_x, start_y, end_x, end_y, duration=500):
-        if should_stop(self):
+        if should_stop(self) or is_paused(self):
             return
         # Vuốt/kéo từ tọa độ (start_x, start_y) sang (end_x, end_y) trong thời gian duration (ms)
         self.log(f"Thực hiện vuốt: ({start_x}, {start_y}) -> ({end_x}, {end_y}) trong {duration}ms")
@@ -527,13 +529,14 @@ class AutoBot:
             note = "Mở Cài đặt"
         else:
             return 2
-        if should_stop(self) or PAUSE_BOT:
+        if should_stop(self) or is_paused(self):
             return .2
-        self.log(note)
-        self.click(*pos)
+        if self.click(*pos) is False:
+            return .5
         if i < 29:
             self.action += 1
             self._save()
+        self.log(note)
         return 2 if i == 29 else .2
 
     def _tribute_progress(self):
@@ -546,13 +549,14 @@ class AutoBot:
             if should_stop(self) or self._screen()[0] != "choi":
                 break
             icon = tribute.icon_position(self.screen_img)
-        if should_stop(self) or PAUSE_BOT:
+        if should_stop(self) or is_paused(self):
             return None
         if not icon:
             self.log("Chưa thấy biểu tượng Nhiệm Vụ Tri Ân phía trên nút CHƠI.")
             return None
         self.log("Mở Nhiệm Vụ Tri Ân để kiểm tra mốc 20 trận.")
-        self.click(*icon)
+        if self.click(*icon) is False:
+            return None
         previous = progress = back = None
         for _ in range(8):
             self.sleep_and_check(.75)
@@ -571,15 +575,28 @@ class AutoBot:
                 self.log(f"Nhiệm Vụ Tri Ân: {progress}/20. Còn {20 - progress} trận.")
                 break
             previous = value
-        if should_stop(self) or PAUSE_BOT:
+        while not should_stop(self):
+            if is_paused(self):
+                # The mission may have been closed by hand during the pause.
+                self.sleep_and_check(0)
+                if should_stop(self):
+                    return None
+                self.screen_img = None
+                if self._screen()[0] == "choi":
+                    return progress
+                back = tribute.back_position(self.screen_img) if self.screen_img is not None else None
+            if not back:
+                self.log("Chưa nhận diện được trang nhiệm vụ và nút TRỞ VỀ.")
+                return None
+            if progress is None:
+                self.log("Chưa đọc được hai kết quả trùng nhau ở dòng 20 trận.")
+            self.log("Trở về sảnh.")
+            if self.click(*back) is not False:
+                break
+            if not is_paused(self):
+                return None
+        else:
             return None
-        if not back:
-            self.log("Chưa nhận diện được trang nhiệm vụ và nút TRỞ VỀ.")
-            return None
-        if progress is None:
-            self.log("Chưa đọc được hai kết quả trùng nhau ở dòng 20 trận.")
-        self.log("Trở về sảnh.")
-        self.click(*back)
         for _ in range(10):
             self.sleep_and_check(.6)
             if should_stop(self):
@@ -615,11 +632,11 @@ class AutoBot:
         previous = None
         last_click = {}
         while not should_stop(self):
-            if PAUSE_BOT:
+            if is_paused(self):
                 self.sleep_and_check(.2)
                 continue
             stage, pos = self._screen()
-            if should_stop(self) or PAUSE_BOT:
+            if should_stop(self) or is_paused(self):
                 continue
             if stage != previous:
                 self.log(names[stage])
@@ -632,6 +649,8 @@ class AutoBot:
                     played = self._tribute_progress()
                     if should_stop(self):
                         return
+                    if played is None and is_paused(self):
+                        continue
                     if played is not None:
                         remaining = 20 - played
                         # A resumed named run already includes some of these games.
@@ -687,8 +706,10 @@ class AutoBot:
 
             now = time.monotonic()
             cooldown = 15 if stage == "reconnect" else 3
-            if now - last_click.get(stage, -math.inf) >= cooldown and not should_stop(self) and not PAUSE_BOT:
-                self.click(*pos)
+            if now - last_click.get(stage, -math.inf) >= cooldown and not should_stop(self) and not is_paused(self):
+                if self.click(*pos) is False:
+                    self.sleep_and_check(.5)
+                    continue
                 last_click[stage] = now
                 if stage == "confirm":
                     self.action = 30

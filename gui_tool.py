@@ -38,6 +38,7 @@ class Bridge(QObject):
         self.devices = []
         self.running = set()
         self.cancel = {}
+        self.pauses = {}
         self.logout_pending = set()
         self.logging_out = set()
         self.session_signature = None
@@ -72,6 +73,7 @@ class Bridge(QObject):
             self.running.discard(device)
             self.active_runs.pop(device, None)
             self.cancel.pop(device, None)
+            self.pauses.pop(device, None)
             self.logging_out.discard(device)
             if device in self.logout_pending:
                 self.logout_pending.remove(device)
@@ -278,7 +280,8 @@ class Bridge(QObject):
         if op == "ack":
             device = data["device"]
             gate = self.gates.get(device)
-            if not gate or gate[0] != data["gate"] or tool.PAUSE_BOT or tool.STOP_BOT:
+            if (not gate or gate[0] != data["gate"] or tool.PAUSE_BOT or tool.STOP_BOT
+                    or (device in self.pauses and self.pauses[device].is_set())):
                 raise ValueError("Lượt chờ đã thay đổi hoặc đang tạm dừng.")
             if isinstance(gate[1], LimitGate):
                 value = str(data.get("limit", ""))
@@ -290,6 +293,17 @@ class Bridge(QObject):
                 self.device_limits[device] = gate[1].limit = limit
             self.gates.pop(device)
             gate[1].set()
+            return
+        if op == "pause_device":
+            event = self.pauses.get(device)
+            if (event is None or self.cancel[device].is_set() or tool.STOP_BOT
+                    or tool.PAUSE_BOT or type(data.get("paused")) is not bool):
+                raise ValueError("Máy đã dừng hoặc cả nhóm đang tạm dừng.")
+            if data["paused"]:
+                event.set()
+            else:
+                event.clear()
+            self.deliver(dict(kind="pause_device", device=device, paused=event.is_set()))
             return
         if op == "logout" or (op == "stop" and device):
             if not device or self.scanning:
@@ -393,7 +407,9 @@ class Bridge(QObject):
             for i, d in enumerate(self.devices, 1):
                 if d in assigned:
                     self.cancel[d] = threading.Event()
-                    local = {**config, "stop_event": self.cancel[d], "individual": bool(device)}
+                    self.pauses[d] = threading.Event()
+                    local = {**config, "stop_event": self.cancel[d],
+                             "pause_event": self.pauses[d], "individual": bool(device)}
                     threading.Thread(target=self.worker, args=(d, i, local), daemon=True).start()
             return
         raise ValueError("Không thể thực hiện thao tác này.")

@@ -56,9 +56,10 @@ function LogPane({editCount,device, number, data, focus, toggle, notify, paused,
       notify('Đã sao chép nhật ký Máy '+pad(number)+'.')
     }catch(e){notify(e.message)}
   }
-  const status=data.active&&stopping?'Đang dừng':data.active&&paused?'Tạm dừng':data.status
+  const stoppingDevice=['Dừng để đăng xuất','Đang dừng'].includes(data.status)
+  const status=data.active&&stopping?'Đang dừng':data.active&&(paused||data.paused)&&!stoppingDevice?'Tạm dừng':data.status
   const tone={'Đang chạy':'active',done:'active','Đã đăng xuất':'active','Lỗi':'error','Tạm dừng':'waiting','Chờ đăng nhập':'waiting','Chờ đăng xuất':'waiting','Đang đăng xuất':'waiting','Chưa xác nhận đăng xuất':'waiting'}[status]||''
-  const blocked=scanning||paused||stopping
+  const blocked=scanning||paused||stopping||data.paused
   const waiting=data.gate&&data.status==='Chờ số trận'
   const countOK=validLimit(data.draft)&&Number(data.draft)>data.games
   const login=data.gate&&data.status==='Chờ đăng nhập'
@@ -97,7 +98,12 @@ function LogPane({editCount,device, number, data, focus, toggle, notify, paused,
       </div>)}
     </div>
     <div className="deviceActions" role="group" aria-label={'Điều khiển Máy '+pad(number)}>
-      <button className="runOne" disabled={blocked||data.active} onClick={()=>start(device)}><Play/>Bắt đầu</button>
+      {data.active?
+        <button className="runOne pauseOne" disabled={paused||stopping||stoppingDevice||(data.status==='Đang đăng xuất'&&!data.paused)}
+          aria-label={(data.paused?'Tiếp tục':'Tạm dừng')+' Máy '+pad(number)} onClick={()=>manage('pause_device',device)}>
+          {data.paused?<><Play/>Tiếp tục</>:<><Pause/>Tạm dừng</>}
+        </button>:
+        <button className="runOne" disabled={blocked} onClick={()=>start(device)}><Play/>Bắt đầu</button>}
       <button className="endOne" disabled={!data.active||stopping||data.status==='Đang dừng'} onClick={()=>manage('stop',device)}><Square/>Kết thúc</button>
       <button className="logoutOne" disabled={blocked||['Đang đăng xuất','Dừng để đăng xuất','Đang dừng'].includes(data.status)} onClick={()=>manage('logout',device)}><LogOut/>Đăng xuất</button>
     </div>
@@ -138,6 +144,7 @@ function App(){
   const pending=useRef(null),starting=useRef(false)
   const limit=Number(cfg.gioi_han_tran),valid=validLimit(cfg.gioi_han_tran)
   const active=devices.filter(d=>machines[d]?.active)
+  const pausedCount=paused?active.length:active.filter(d=>machines[d].paused).length
   const busy=active.length>0
   useEffect(()=>{if(!busy){setPaused(false);setStopping(false)}},[busy])
   const locked=busy||scanning
@@ -180,13 +187,15 @@ function App(){
           const current=old[d]??idleMachine(e.limit)
           if(!e.targets.includes(d))return [d,current]
           const working=e.assigned.includes(d)
-          return [d,append({...current,games:0,limit:e.limit,pendingLimit:e.individual,
+          return [d,append({...current,games:0,limit:e.limit,pendingLimit:e.individual,paused:false,
             name:e.label,label:e.label,number:null,total:null,gate:null,active:working,
             status:working?'Đang chạy':'Không có lượt'},working?'Đang kiểm tra tiến độ đã lưu…':'Không còn tài khoản để phân cho máy này.')]
         })))
         setNotice(e.targets.length===1?'Đã bắt đầu trên '+e.targets[0]:'Điều khiển tất cả máy')
+      }else if(e.kind==='pause_device'){
+        modify(e.device,m=>append({...m,paused:e.paused},e.paused?'Tạm dừng máy. Giữ nguyên tiến độ.':'Tiếp tục máy. Đang kiểm tra lại màn hình.'))
       }else if(e.kind==='device_action'){
-        modify(e.device,m=>append({...m,active:true,gate:null,status:e.status},e.status))
+        modify(e.device,m=>append({...m,active:true,paused:false,gate:null,status:e.status},e.status))
       }else if(e.kind==='account'){
         modify(e.device,m=>({...m,name:e.name,label:e.name,number:e.number,total:e.total,games:e.games,status:'Nhận tài khoản',gate:null}))
       }else if(e.kind==='label'){
@@ -202,7 +211,7 @@ function App(){
       }else if(e.kind==='log'){
         modify(e.device,m=>append({...m,games:e.games??m.games},e.text,e.time))
       }else if(e.kind==='end'){
-        modify(e.device,m=>({...m,status:e.status,pendingLimit:m.pendingLimit&&e.status!=='done',gate:null,active:false}))
+        modify(e.device,m=>({...m,status:e.status,pendingLimit:m.pendingLimit&&e.status!=='done',gate:null,active:false,paused:false}))
         setHistoryVersion(v=>v+1)
         setNotice(e.device+' · '+e.status)
       }
@@ -250,7 +259,9 @@ function App(){
         setIntent({op,device})
         if(!await ask())return
       }
-      await rpc(op,{device,confirmed:true})
+      if(op==='pause_device'){
+        await rpc(op,{device,paused:!machines[device].paused})
+      }else await rpc(op,{device,confirmed:true})
     }catch(e){setNotice(e.message)}finally{starting.current=false}
   }
   async function control(op){
@@ -258,8 +269,8 @@ function App(){
       const result=await rpc(op)
       const status=op==='stop'?'Đang dừng':result?'Tạm dừng':'Đang chạy'
       setPaused(op==='pause'&&result);setStopping(op==='stop')
-      for(const d of active)modify(d,m=>m.active?append(m,status):m)
-      setNotice(status+' trên '+active.length+' máy')
+      for(const d of active)modify(d,m=>m.active?append(m,op==='pause'&&!result&&m.paused?'Máy vẫn tạm dừng riêng.':status):m)
+      setNotice(op==='pause'&&!result?'Đã bỏ tạm dừng chung':status+' trên '+active.length+' máy')
     }catch(e){setNotice(e.message)}
   }
   function input(key,title,props={}){
@@ -292,7 +303,8 @@ function App(){
     </main>}
     {page==='monitor'&&devices.length>0&&<main className="dashboard">
       <div className="tools">
-        <h1>{devices.length} máy <small>{busy?'· '+active.length+(paused?' tạm dừng':stopping?' đang dừng':' đang chạy'):'đã kết nối'}</small></h1>
+        <h1>{devices.length} máy <small>{!busy?'đã kết nối':stopping?'· '+active.length+' đang dừng':
+          [active.length>pausedCount&&(active.length-pausedCount)+' đang chạy',pausedCount>0&&pausedCount+' tạm dừng'].filter(Boolean).map(s=>'· '+s).join(' ')}</small></h1>
         <div className="actions">
           <GlassButton disabled={locked} icon={<RotateCw/>} iconPosition="start" onClick={()=>scan()?.catch(()=>{})}>{scanning?'Đang quét':'Quét lại'}</GlassButton>
           <GlassButtonGroup aria-label="Điều khiển bot" material="clear">
@@ -325,7 +337,8 @@ function App(){
         <p className="helper">{locked?'Có thể chỉnh cấu hình khi bot dừng và quét xong.':!settingsOK?'Nhập số trận nguyên dương, ngưỡng từ 0.1 đến 1 và tọa độ nguyên.':dirtyScan?'Đã thay đổi kết nối. Quét lại để cập nhật danh sách máy.':'Thay đổi áp dụng cho lần chạy tiếp theo.'}</p>
       </section>
     </main>}
-    {page==='accounts'&&<AccountHistory rows={history}/>}
+    {page==='accounts'&&<AccountHistory rows={history} machines={machines} paused={paused} stopping={stopping}
+      onPause={d=>manage('pause_device',d)}/>}
     <footer>
       <div className="notice" role="status"><i className={busy?'live':''}/><span title={notice}>{notice}</span></div>
       {page==='monitor'&&count>1&&!focus&&<div className="pages">

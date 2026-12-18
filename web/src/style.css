@@ -163,6 +163,13 @@ textarea{width:100%;resize:none;background:var(--line);min-height:105px}
 .runGames progress::-webkit-progress-value{background:var(--user);border-radius:6px}
 .runState{gap:7px;color:var(--state);font-size:14px;font-weight:590}
 .runState svg{flex:none;stroke-width:2.3}
+.history .state5{--state:var(--warn)}
+.runControls{display:grid;justify-items:start;gap:5px}
+.historyPause{display:inline-flex;align-items:center;gap:5px;min-height:27px;padding:2px 10px;border:1px solid var(--line);border-radius:15px;background:var(--line);color:var(--ink);font-size:12px;font-weight:600;white-space:nowrap}
+.historyPause:enabled:hover,.state5+.historyPause:enabled{background:var(--accent);color:#282019}
+.historyPause:focus-visible{outline:2px solid #80b7ca;outline-offset:2px}
+.historyPause:disabled{opacity:.45}
+.historyFilters{overflow-x:auto;scrollbar-width:thin}
 .historyRow time{font-size:14px;font-weight:550}
 .historyRow small{display:block;margin-top:3px;font-weight:400}
 .historyTotal{border-top:1px solid var(--line);color:var(--muted);font-size:14px;padding:15px 6px}
