@@ -1,0 +1,710 @@
+import json
+import math
+from pathlib import Path
+import subprocess
+import time
+import threading
+import os
+import socket
+import cv2
+import numpy as np
+import pytesseract
+from pytesseract import Output
+from screen_markers import loading_screen, reconnect_target
+
+# Đường dẫn Tesseract
+pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+
+# Danh sách đường dẫn ADB phổ biến (MuMu Player & LDPlayer)
+COMMON_ADB_PATHS = [
+    r"C:\Program Files\Netease\MuMuPlayerGlobal-12.0\shell\adb.exe",
+    r"C:\Program Files\Netease\MuMu Player 12\shell\adb.exe",
+    r"D:\Program Files\Netease\MuMuPlayerGlobal-12.0\shell\adb.exe",
+    r"D:\Program Files\Netease\MuMu Player 12\shell\adb.exe",
+    r"C:\Program Files\Netease\MuMuPlayer\nx_main\adb.exe",
+    r"D:\Program Files\Netease\MuMuPlayer\nx_main\adb.exe",
+    r"C:\Program Files (x86)\MuMu\emulator\nemu\vmonitor\bin\adb_server.exe",
+    r"C:\Program Files\MuMu\emulator\nemu\vmonitor\bin\adb_server.exe",
+    r"C:\LDPlayer\LDPlayer9\adb.exe",
+    r"D:\LDPlayer\LDPlayer9\adb.exe",
+    r"C:\LDPlayer\LDPlayer4.0\adb.exe",
+]
+
+
+def find_adb_path():
+    """Tự động tìm file adb.exe (ưu tiên trong thư mục tool, sau đó tới MuMu/LDPlayer)."""
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    local_adb_paths = [
+        os.path.join(base_dir, "adb", "adb.exe"),
+        os.path.join(base_dir, "adb.exe"),
+    ]
+    for path in local_adb_paths + COMMON_ADB_PATHS:
+        if os.path.exists(path):
+            return path
+    return "adb"
+
+
+def run_adb(args, **kwargs):
+    """Run ADB without opening a Windows console for each command."""
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    return subprocess.run([ADB, *args], **kwargs)
+
+
+def set_adb_path(path):
+    """Cập nhật đường dẫn ADB đang sử dụng."""
+    global ADB
+    if path and path.strip():
+        ADB = path.strip()
+
+
+# Đường dẫn ADB (tự động nhận diện MuMu / LDPlayer)
+ADB = find_adb_path()
+
+# Cờ điều khiển Bot
+STOP_BOT = False
+PAUSE_BOT = False
+GIOI_HAN_TRAN = 20
+
+class AutoBot:
+    def __init__(self, port, tab_index, log_callback=None, config=None):
+        self.port = port
+        self.sotran = 0
+        self.tab_index = tab_index
+        self.log_callback = log_callback
+        self.config = {
+            "threshold_thoat": 0.65,
+            "threshold_normal": 0.75,
+            "x_thoat": 1072,
+            "y_thoat": 536
+        }
+        if config:
+            self.config.update(config)
+        self.gioi_han_tran = self.config.get("gioi_han_tran", GIOI_HAN_TRAN)
+        if type(self.gioi_han_tran) is not int or self.gioi_han_tran < 1:
+            raise ValueError("Số trận mỗi máy phải là số nguyên dương.")
+    
+    def log(self, text):
+        full_text = f"[TAB {self.tab_index} - {self.port}] {text}"
+        try:
+            print(full_text)
+        except UnicodeEncodeError:
+            print(full_text.encode("ascii", errors="backslashreplace").decode("ascii"))
+        if self.log_callback:
+            self.log_callback(full_text)
+
+    def chup(self):
+        result = run_adb(["-s", self.port, "exec-out", "screencap", "-p"], capture_output=True)
+        if result.stdout:
+            image_array = np.frombuffer(result.stdout, dtype=np.uint8)
+            self.screen_img = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+            if self.screen_img is not None:
+                h, w = self.screen_img.shape[:2]
+                self._screen_size = (w, h)
+                return True
+        return False
+
+    def _get_scale(self):
+        """Tính tỷ lệ màn hình thực tế so với độ phân giải gốc 1280x720."""
+        if not hasattr(self, '_screen_size') or self._screen_size is None:
+            self.chup()
+        if hasattr(self, '_screen_size') and self._screen_size is not None:
+            w, h = self._screen_size
+            if w > 0 and h > 0:
+                return w / 1280.0, h / 720.0
+        return 1.0, 1.0
+
+    def _resize_template(self, img_mau):
+        """Scale ảnh mẫu (chụp ở 1280x720) về đúng độ phân giải hiện tại của giả lập."""
+        sx, sy = self._get_scale()
+        if abs(sx - 1.0) < 0.01 and abs(sy - 1.0) < 0.01:
+            return img_mau
+        interp = cv2.INTER_AREA if sx < 1.0 else cv2.INTER_LINEAR
+        new_w = max(1, int(round(img_mau.shape[1] * sx)))
+        new_h = max(1, int(round(img_mau.shape[0] * sy)))
+        return cv2.resize(img_mau, (new_w, new_h), interpolation=interp)
+
+    def _scale_xy(self, x, y):
+        sx, sy = self._get_scale()
+        return int(round(x * sx)), int(round(y * sy))
+
+    def click_base(self, x, y, duration=150):
+        """Click tọa độ quy chuẩn 1280x720 (tự scale theo độ phân giải máy)."""
+        tx, ty = self._scale_xy(x, y)
+        self.click(tx, ty, duration=duration)
+
+    def vuot_base(self, start_x, start_y, end_x, end_y, duration=500):
+        """Vuốt tọa độ quy chuẩn 1280x720 (tự scale theo độ phân giải máy)."""
+        sx, sy = self._scale_xy(start_x, start_y)
+        ex, ey = self._scale_xy(end_x, end_y)
+        self.vuot(sx, sy, ex, ey, duration=duration)
+
+    def tim_va_click_anh(self, ten_anh_mau, threshold=None, re_capture=True, double_click=False):
+        if threshold is None:
+            threshold = self.config.get("threshold_normal", 0.75)
+            
+        if re_capture or not hasattr(self, 'screen_img') or self.screen_img is None:
+            if not self.chup() or self.screen_img is None: 
+                return False
+            
+        if not os.path.exists(ten_anh_mau):
+            self.log(f"Không tìm thấy file ảnh mẫu: {ten_anh_mau}")
+            return False
+            
+        img_mau = cv2.imread(ten_anh_mau)
+        if img_mau is None: 
+            return False
+        img_mau = self._resize_template(img_mau)
+            
+        result = cv2.matchTemplate(self.screen_img, img_mau, cv2.TM_CCOEFF_NORMED)
+        min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(result)
+        
+        if max_val >= threshold:
+            h, w = img_mau.shape[:2]
+            center_x = max_loc[0] + w // 2
+            center_y = max_loc[1] + h // 2
+            self.log(f"Nhận diện được ảnh '{ten_anh_mau}' (Độ khớp: {max_val:.2f}), click toạ độ: ({center_x}, {center_y})")
+            self.click(center_x, center_y)
+            if double_click:
+                self.sleep_and_check(0.1)
+                self.log(f"Click đúp lần 2 vào tọa độ: ({center_x}, {center_y})")
+                self.click(center_x, center_y)
+            return True
+        return False
+
+    def tim_vi_tri_anh(self, ten_anh_mau, threshold=None, re_capture=True):
+        """Tìm vị trí tâm ảnh mẫu trên màn hình, trả về (center_x, center_y) hoặc None."""
+        if threshold is None:
+            threshold = self.config.get("threshold_normal", 0.75)
+
+        if re_capture or not hasattr(self, 'screen_img') or self.screen_img is None:
+            if not self.chup() or self.screen_img is None:
+                return None
+
+        if not os.path.exists(ten_anh_mau):
+            return None
+
+        img_mau = cv2.imread(ten_anh_mau)
+        if img_mau is None:
+            return None
+        img_mau = self._resize_template(img_mau)
+
+        result = cv2.matchTemplate(self.screen_img, img_mau, cv2.TM_CCOEFF_NORMED)
+        _, max_val, _, max_loc = cv2.minMaxLoc(result)
+        if max_val >= threshold:
+            h, w = img_mau.shape[:2]
+            return (max_loc[0] + w // 2, max_loc[1] + h // 2), max_val
+        return None
+
+    def tim_anh_xam_da_ty_le(self, ten_anh_mau, threshold=0.60, re_capture=False, scales=(0.92, 1.0, 1.08)):
+        """Tìm ảnh mẫu bằng ảnh xám + đa tỷ lệ để tránh sai màu/DPI giữa các máy."""
+        if re_capture or not hasattr(self, 'screen_img') or self.screen_img is None:
+            if not self.chup() or self.screen_img is None:
+                return None, 0.0
+
+        if not os.path.exists(ten_anh_mau):
+            return None, 0.0
+
+        tpl_gray = cv2.imread(ten_anh_mau, cv2.IMREAD_GRAYSCALE)
+        if tpl_gray is None:
+            return None, 0.0
+
+        scr_gray = cv2.cvtColor(self.screen_img, cv2.COLOR_BGR2GRAY)
+        sx, sy = self._get_scale()
+
+        best_val = 0.0
+        best_center = None
+        for ratio in scales:
+            nw = max(1, int(round(tpl_gray.shape[1] * sx * ratio)))
+            nh = max(1, int(round(tpl_gray.shape[0] * sy * ratio)))
+            if nw >= scr_gray.shape[1] or nh >= scr_gray.shape[0]:
+                continue
+            interp = cv2.INTER_AREA if (sx * ratio) < 1.0 else cv2.INTER_LINEAR
+            tpl_resized = cv2.resize(tpl_gray, (nw, nh), interpolation=interp)
+            res = cv2.matchTemplate(scr_gray, tpl_resized, cv2.TM_CCOEFF_NORMED)
+            _, mv, _, ml = cv2.minMaxLoc(res)
+            if mv > best_val:
+                best_val = mv
+                best_center = (ml[0] + nw // 2, ml[1] + nh // 2)
+
+        if best_val >= threshold and best_center is not None:
+            return best_center, best_val
+
+        return None, best_val
+
+    def tim_va_click_chapnhan(self, threshold=0.58, re_capture=False):
+        """Tìm nút CHẤP NHẬN bằng ảnh xám + đa tỷ lệ để tránh sai màu/độ sáng giữa các máy."""
+        center, best_val = self.tim_anh_xam_da_ty_le("chapnhan.png", threshold=threshold, re_capture=re_capture)
+        if center is not None:
+            self.log(f"Nhận diện được 'chapnhan.png' (gray khớp: {best_val:.2f}), click toạ độ: {center}")
+            self.click(center[0], center[1])
+            return True, best_val
+        return False, best_val
+
+    def kiem_tra_vung_mau_do(self, x1, y1, x2, y2):
+        """Tính tỷ lệ pixel màu đỏ trong vùng [y1:y2, x1:x2] của ảnh màn hình hiện tại."""
+        if not hasattr(self, 'screen_img') or self.screen_img is None:
+            return 0.0
+
+        img_h, img_w = self.screen_img.shape[:2]
+        x1 = max(0, int(x1))
+        y1 = max(0, int(y1))
+        x2 = min(img_w, int(x2))
+        y2 = min(img_h, int(y2))
+        if x2 <= x1 or y2 <= y1:
+            return 0.0
+
+        roi = self.screen_img[y1:y2, x1:x2]
+        if roi.size == 0:
+            return 0.0
+
+        b = roi[:, :, 0].astype(np.int16)
+        g = roi[:, :, 1].astype(np.int16)
+        r = roi[:, :, 2].astype(np.int16)
+        bgr_red = (r > 90) & ((r - g) > 30) & ((r - b) > 30)
+
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        hsv_red = ((hsv[:, :, 0] <= 15) | (hsv[:, :, 0] >= 165)) & (hsv[:, :, 1] >= 70) & (hsv[:, :, 2] >= 60)
+
+        return float(np.mean(bgr_red & hsv_red))
+
+    def kiem_tra_dau_hang_do(self, threshold=0.70, min_red_ratio=0.35, re_capture=True):
+        """Kiểm tra nút ĐẦU HÀNG có xuất hiện và đang sáng màu đỏ không.
+
+        Trả về (status, center_pos, match_score, red_ratio), với status thuộc:
+        - 'red': thấy nút ĐẦU HÀNG và vùng nút có màu đỏ đạt ngưỡng
+        - 'not_red': thấy nút ĐẦU HÀNG nhưng bị mờ/xám (chưa sáng đỏ)
+        - 'not_found': không thấy nút ĐẦU HÀNG trên màn hình
+        """
+        if re_capture or not hasattr(self, 'screen_img') or self.screen_img is None:
+            if not self.chup() or self.screen_img is None:
+                return "not_found", None, 0.0, 0.0
+
+        if not os.path.exists("dauhang.png"):
+            self.log("Không tìm thấy file ảnh mẫu: dauhang.png")
+            return "not_found", None, 0.0, 0.0
+
+        img_mau = cv2.imread("dauhang.png")
+        if img_mau is None:
+            return "not_found", None, 0.0, 0.0
+        img_mau = self._resize_template(img_mau)
+
+        result = cv2.matchTemplate(self.screen_img, img_mau, cv2.TM_CCOEFF_NORMED)
+        _, max_val, _, max_loc = cv2.minMaxLoc(result)
+        if max_val < threshold:
+            return "not_found", None, float(max_val), 0.0
+
+        h, w = img_mau.shape[:2]
+        x1, y1 = max_loc[0], max_loc[1]
+        center = (x1 + w // 2, y1 + h // 2)
+        red_ratio = self.kiem_tra_vung_mau_do(x1, y1, x1 + w, y1 + h)
+        status = "red" if red_ratio >= min_red_ratio else "not_red"
+        return status, center, float(max_val), red_ratio
+
+    def tim_hoac_click(self, ten_anh_mau, base_x, base_y, threshold=None, retries=5, wait_between=1.0):
+        """Tìm ảnh để click; nếu quá số lần thử vẫn mờ/không khớp thì click theo tọa độ dự phòng."""
+        for _ in range(retries):
+            if STOP_BOT:
+                return False
+            if self.tim_va_click_anh(ten_anh_mau, threshold=threshold):
+                return True
+            self.sleep_and_check(wait_between)
+
+        if STOP_BOT:
+            return False
+        tx, ty = self._scale_xy(base_x, base_y)
+        self.log(f"Không nhận diện được '{ten_anh_mau}' sau {retries} lần, click tọa độ dự phòng: ({tx}, {ty})")
+        self.click(tx, ty)
+        return True
+
+    def tim_va_click_chu_ocr(self, tu_khoa_list):
+        if not self.chup() or self.screen_img is None: 
+            return False
+            
+        self.log(f"Đang dùng OCR quét tìm {tu_khoa_list}...")
+        # Đổi qua ảnh xám để nhận chữ chuẩn hơn
+        gray = cv2.cvtColor(self.screen_img, cv2.COLOR_BGR2GRAY)
+        
+        try:
+            d = pytesseract.image_to_data(gray, output_type=Output.DICT)
+            for i in range(len(d['text'])):
+                text_found = d['text'][i].strip().upper()
+                if len(text_found) < 3: continue
+                
+                # So sánh với thư viện từ khoá
+                for tu_khoa in tu_khoa_list:
+                    if tu_khoa in text_found or text_found in tu_khoa:
+                        (x, y, w, h) = (d['left'][i], d['top'][i], d['width'][i], d['height'][i])
+                        center_x = x + w // 2
+                        center_y = y + h // 2
+                        self.log(f"Phát hiện chữ '{text_found}', click toạ độ: ({center_x}, {center_y})")
+                        self.click(center_x, center_y)
+                        return True
+        except Exception as e:
+            self.log(f"Lỗi Tesseract (Kiểm tra lại đường dẫn cài Tesseract): {e}")
+        return False
+
+    def sleep_and_check(self, seconds):
+        global STOP_BOT, PAUSE_BOT
+        # Chia nhỏ thời gian ngủ ra để check liên tục (cứ mỗi 0.5s)
+        steps = int(seconds / 0.5)
+        for _ in range(steps):
+            if STOP_BOT: return
+            while PAUSE_BOT and not STOP_BOT:
+                time.sleep(1)
+            time.sleep(0.5)
+        
+        # Ngủ bù phần dư còn lại
+        remain = seconds - (steps * 0.5)
+        if remain > 0:
+            if STOP_BOT: return
+            while PAUSE_BOT and not STOP_BOT:
+                time.sleep(1)
+            time.sleep(remain)
+
+    def click(self, x, y, duration=150):
+        if STOP_BOT:
+            return
+        # Click dạng vuốt tại chỗ giúp an toàn và ít bị miss thao tác hơn
+        run_adb(["-s", self.port, "shell", "input", "swipe", str(x), str(y), str(x), str(y), str(duration)])
+        self.sleep_and_check(0.2)
+
+    def vuot(self, start_x, start_y, end_x, end_y, duration=500):
+        if STOP_BOT:
+            return
+        # Vuốt/kéo từ tọa độ (start_x, start_y) sang (end_x, end_y) trong thời gian duration (ms)
+        self.log(f"Thực hiện vuốt: ({start_x}, {start_y}) -> ({end_x}, {end_y}) trong {duration}ms")
+        run_adb(["-s", self.port, "shell", "input", "swipe", str(start_x), str(start_y), str(end_x), str(end_y), str(duration)])
+        self.sleep_and_check(0.3)
+
+    def _state_path(self):
+        root = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "TFTAutoBot"
+        if self.config.get("progress_key"):
+            return root / "accounts" / (self.config["progress_key"] + ".json")
+        return root / (self.port.encode().hex() + ".json")
+
+    def _restore(self):
+        self.started = None
+        self.action = 0
+        self.result_seen = False
+        self.sotran = 0
+        try:
+            data = json.loads(self._state_path().read_text(encoding="utf-8"))
+            if data["device"] != self.port:
+                return
+            now = time.time()
+            started = data["started"]
+            count, action = data["count"], data["action"]
+            if not (type(count) is int and count >= 0 and type(action) is int and 0 <= action <= 30):
+                return
+            self.result_seen = data["result"] is True
+            roster = bool(self.config.get("progress_key"))
+            if data["limit"] == self.gioi_han_tran and (roster or 0 <= now - data["saved"] < 86400):
+                if count < self.gioi_han_tran or (roster and count == self.gioi_han_tran):
+                    self.sotran = count
+            # Không dùng đồng hồ cũ sau một khoảng nghỉ dài hoặc khi đồng hồ hệ thống lùi.
+            if started is not None and not self.result_seen and 0 <= now - started < 3600:
+                self.started, self.action = started, action
+            elif started is None and action >= 29 and 0 <= now - data["saved"] < 600:
+                self.action = action
+        except FileNotFoundError:
+            pass
+        except (KeyError, ValueError, TypeError, OverflowError):
+            self.log("Không đọc được tiến độ cũ. Sẽ xác định lại màn hình.")
+
+    def _save(self):
+        path = self._state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = dict(device=self.port, started=self.started, action=self.action,
+                    result=self.result_seen, count=self.sotran, limit=self.gioi_han_tran,
+                    saved=time.time())
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        tmp.replace(path)
+
+    def _screen(self):
+        """Chỉ đọc một khung hình. Không gửi thao tác nếu không xác định được bước."""
+        if not self.chup():
+            return "unknown", None
+        w, h = self._screen_size
+        if w <= h:
+            return "unknown", None
+        if loading_screen(self.screen_img):
+            return "loading", None
+        reconnect = reconnect_target(self.screen_img)
+        if reconnect:
+            return "reconnect", reconnect
+
+        def locate(name, threshold):
+            match = self.tim_vi_tri_anh(name + ".png", threshold, re_capture=False)
+            return match[0] if match else None
+
+        pos = locate("choilai", .70)
+        if pos:
+            return "result", pos
+        pos = locate("xacnhan", .75)
+        if pos and .3*w < pos[0] < .8*w and .3*h < pos[1] < .9*h:
+            return "confirm", pos
+        status, pos, _, _ = self.kiem_tra_dau_hang_do(re_capture=False)
+        if status != "not_found":
+            return ("surrender" if status == "red" else "locked"), pos
+
+        xp, _ = self.tim_anh_xam_da_ty_le("muaxp.png", .65)
+        if xp and (xp[0] > .22*w or xp[1] < .68*h):
+            xp = None
+        marker = None
+        if not xp:
+            marker, _ = self.tim_anh_xam_da_ty_le("nhandien.png", .62)
+        if xp or (marker and marker[0] < .25*w and marker[1] < .18*h):
+            return "game", xp
+
+        pos, _ = self.tim_anh_xam_da_ty_le("chapnhan.png", .58)
+        if pos and .25*w < pos[0] < .75*w and pos[1] > .4*h:
+            return "accept", pos
+        for name, threshold in (("batdau", .75), ("dauthuong", .65), ("choi", .75)):
+            pos = locate(name, threshold)
+            if pos:
+                return name, pos
+        return "unknown", None
+
+    def _play_step(self, xp):
+        if self.action == 30:
+            return 2
+        if self.started is None and self.action < 29:
+            self.started = time.time()
+            self.result_seen = False
+            self.action = 0
+            self._save()
+            self.log("Đã lưu thời điểm đầu tiên nhận diện trận này.")
+        remaining = 0 if self.action >= 29 else max(0, math.ceil(self.started + 450 - time.time()))
+        if remaining:
+            bucket = (remaining - 1) // 30
+            if self.last_bucket != bucket:
+                self.log(f"Thời gian còn lại: {remaining//60:02d}:{remaining%60:02d}")
+                self.last_bucket = bucket
+            return min(5, remaining)
+
+        # Mỗi bước chỉ tiếp tục khi khung hình mới vẫn là bàn đấu.
+        i = self.action
+        if i < 6:
+            point = [(373, 143), (577, 139), (784, 149)][i // 2]
+            pos = self._scale_xy(*point)
+            note = f"Chọn vị trí trước Mua XP ({i+1}/6)"
+        elif i < 26:
+            if not xp:
+                return 1
+            pos = xp
+            note = f"Mua XP ({i-5}/20)"
+        elif i < 29:
+            pos = self._scale_xy(*[(589, 480), (696, 480), (647, 453)][i-26])
+            note = f"Chọn vị trí sau Mua XP ({i-25}/3)"
+        elif i == 29:
+            w, h = self._screen_size
+            # Biểu tượng ở góc trái có hình gần giống bánh răng.
+            region = self.screen_img[:int(.2*h), int(.65*w):]
+            icon = cv2.imread("caidat.png")
+            if icon is None:
+                return 1
+            icon = self._resize_template(icon)
+            scores = cv2.matchTemplate(region, icon, cv2.TM_CCOEFF_NORMED)
+            _, score, _, (x, y) = cv2.minMaxLoc(scores)
+            if score < .75:
+                return 1
+            pos = (int(.65*w) + x + icon.shape[1]//2, y + icon.shape[0]//2)
+            note = "Mở Cài đặt"
+        else:
+            return 2
+        if STOP_BOT or PAUSE_BOT:
+            return .2
+        self.log(note)
+        self.click(*pos)
+        if i < 29:
+            self.action += 1
+            self._save()
+        return 2 if i == 29 else .2
+
+    def chay_tu_choi(self, username="Guest"):
+        self._restore()
+        if self.sotran >= self.gioi_han_tran:
+            return
+        self.last_bucket = None
+        self.log(f"Đang nhận diện màn hình. Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận.")
+        names = {"unknown": "Chưa rõ màn hình hoặc đang tải. Chờ và quét lại.",
+                 "loading": "TFT đang tải. Chờ tải xong.",
+                 "reconnect": "Mất kết nối • KẾT NỐI LẠI trận đang dở",
+                 "choi": "Sảnh • CHƠI", "dauthuong": "Chọn ĐẤU THƯỜNG",
+                 "batdau": "Phòng chờ • BẮT ĐẦU", "accept": "CHẤP NHẬN trận",
+                 "game": "Đang trong trận", "locked": "Chờ nút ĐẦU HÀNG sáng đỏ",
+                 "surrender": "ĐẦU HÀNG", "confirm": "Xác nhận đầu hàng",
+                 "result": "Kết quả • CHƠI LẠI"}
+        previous = None
+        last_click = {}
+        while not STOP_BOT:
+            if PAUSE_BOT:
+                self.sleep_and_check(.2)
+                continue
+            stage, pos = self._screen()
+            if STOP_BOT or PAUSE_BOT:
+                continue
+            if stage != previous:
+                self.log(names[stage])
+                previous = stage
+            if stage in ("unknown", "locked", "loading"):
+                self.sleep_and_check(.8)
+                continue
+            if stage == "game":
+                self.sleep_and_check(self._play_step(pos))
+                continue
+
+            if stage == "result":
+                if not self.result_seen:
+                    self.sotran += 1
+                    self.started, self.action, self.last_bucket = None, 0, None
+                    self.result_seen = True
+                    self._save()
+                    text = f"Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận."
+                    if self.sotran >= self.gioi_han_tran:
+                        if self.config.get("progress_key"):
+                            self.log(text + " Chuẩn bị đăng xuất.")
+                        else:
+                            self.log("done - " + text + " Dừng bot trên máy này.")
+                        return
+                    self.log(text)
+            elif stage in ("choi", "dauthuong", "batdau", "accept"):
+                if self.started is not None or self.result_seen or self.action:
+                    self.started, self.action, self.last_bucket = None, 0, None
+                    self.result_seen = False
+                    self._save()
+            elif stage in ("surrender", "confirm") and self.action < 29:
+                self.result_seen = False
+                self.action = 29
+                self._save()
+
+            now = time.monotonic()
+            cooldown = 15 if stage == "reconnect" else 3
+            if now - last_click.get(stage, -math.inf) >= cooldown and not STOP_BOT and not PAUSE_BOT:
+                self.click(*pos)
+                last_click[stage] = now
+                if stage == "confirm":
+                    self.action = 30
+                    self._save()
+            self.sleep_and_check(.8)
+
+def _is_port_open(host, port, timeout=0.05):
+    """Kiểm tra nhanh xem cổng TCP local có đang lắng nghe không."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            return sock.connect_ex((host, port)) == 0
+    except OSError:
+        return False
+
+
+def connect_mumu_devices(max_tabs=30, custom_ports=None):
+    """Tự động dò và kết nối ADB tới các tab MuMu Player (16384, 16416,... hoặc 7555)."""
+    if custom_ports:
+        ports_to_check = []
+        for item in custom_ports:
+            try:
+                ports_to_check.append(int(str(item).strip()))
+            except ValueError:
+                continue
+    else:
+        # MuMu 12 dùng port bắt đầu từ 16384, mỗi tab tăng 32
+        ports_to_check = [16384 + 32 * i for i in range(max_tabs)]
+
+    connected = []
+    for port in ports_to_check:
+        if _is_port_open("127.0.0.1", port):
+            target = f"127.0.0.1:{port}"
+            try:
+                run_adb(
+                    ["connect", target],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                )
+                connected.append(target)
+            except Exception:
+                pass
+
+    # Chỉ thử cổng 7555 (MuMu 6/9) nếu không tìm thấy cổng MuMu 12 nào để tránh trùng 1 tab thành 2
+    if not custom_ports and not connected and _is_port_open("127.0.0.1", 7555):
+        target = "127.0.0.1:7555"
+        try:
+            run_adb(["connect", target], capture_output=True, text=True, timeout=3)
+            connected.append(target)
+        except Exception:
+            pass
+
+    return connected
+
+
+def _read_adb_devices():
+    result = run_adb(["devices"], capture_output=True, text=True)
+    devices = []
+    for line in result.stdout.strip().split('\n')[1:]:
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == 'device':
+            devices.append(parts[0])
+    return devices
+
+
+def get_active_devices(auto_connect_mumu=True, custom_ports=None, max_tabs=30):
+    if custom_ports:
+        connect_mumu_devices(max_tabs=max_tabs, custom_ports=custom_ports)
+    elif auto_connect_mumu:
+        connect_mumu_devices(max_tabs=max_tabs)
+
+    devices = _read_adb_devices()
+    # Nếu MuMu 12 đã kết nối qua 127.0.0.1:16384+ thì loại bỏ bản trùng emulator-5554+ của chính tab đó
+    duplicates = set()
+    for i in range(max_tabs):
+        mumu_port = f"127.0.0.1:{16384 + 32 * i}"
+        emu_id = f"emulator-{5554 + 2 * i}"
+        if mumu_port in devices and emu_id in devices:
+            duplicates.add(emu_id)
+
+    # Một máy MuMu có thể xuất hiện qua nhiều cổng ADB. Chỉ tạo một bộ đếm cho mỗi máy.
+    active = []
+    seen = set()
+    for device in devices:
+        try:
+            result = run_adb(
+                ["-s", device, "shell", "cat", "/proc/sys/kernel/random/boot_id"],
+                capture_output=True, text=True, timeout=2,
+            )
+            boot_id = result.stdout.strip() if result.returncode == 0 else ""
+        except (OSError, subprocess.TimeoutExpired):
+            boot_id = ""
+        if boot_id:
+            if boot_id in seen:
+                continue
+            seen.add(boot_id)
+        elif device in duplicates:
+            continue
+        active.append(device)
+    return active
+
+def worker(device, index, account_queue=None):
+    bot = AutoBot(device, index)
+    bot.chay_tu_choi()
+
+if __name__ == "__main__":
+    # Bỏ qua đăng nhập, chạy thẳng từ bước quét CHƠI trên tất cả các tab đang bật
+    devices = get_active_devices()
+    if not devices:
+        print("[-] Không tìm thấy thiết bị / giả lập nào đang bật ADB.")
+    else:
+        print(f"[*] Tìm thấy {len(devices)} thiết bị: {devices}")
+        threads = []
+
+        for index, device in enumerate(devices):
+            t = threading.Thread(target=worker, args=(device, index + 1))
+            t.start()
+            threads.append(t)
+
+        for t in threads:
+            t.join()
+
+        print("[*] Đã hoàn thành gửi lệnh trên tất cả các tab.")

@@ -1,0 +1,296 @@
+"""Regression tests for the installed desktop build. No emulator or account access."""
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+import gui_tool as gui
+import tool
+
+
+class GlassTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=self.tmp))
+        self.adb = self.enterContext(patch.object(tool, "run_adb", side_effect=AssertionError("ADB")))
+        self.devices = ["127.0.0.1:16416", "127.0.0.1:16448"]
+        self.scan = self.enterContext(patch.object(tool, "get_active_devices", return_value=self.devices))
+        self.enterContext(patch.object(gui.importlib, "reload", side_effect=lambda m: m))
+        self.enterContext(patch.object(tool, "STOP_BOT", False))
+        self.enterContext(patch.object(tool, "PAUSE_BOT", False))
+        self.w = gui.App()
+        self.w.setAttribute(Qt.WA_DontShowOnScreen)
+        self.w.resize(1120, 705)
+        self.b = self.w.bridge
+        self.b.account_file = Path(self.tmp) / "test.txt"
+
+    def tearDown(self):
+        self.w.hide()
+        self.w.deleteLater()
+        self.app.processEvents()
+        self.adb.assert_not_called()
+
+    def js(self, expr):
+        result = []
+        self.w.page().runJavaScript(expr, lambda value: result.append(value))
+        self.wait(lambda: bool(result), 25)
+        return result[0]
+
+    def wait(self, check, seconds=12):
+        end = time.monotonic() + seconds
+        while not check():
+            self.assertLess(time.monotonic(), end, "UI response timed out")
+            QTest.qWait(40)
+
+    def click(self, selector, index=0):
+        query = f"document.querySelectorAll({json.dumps(selector)})[{index}]"
+        self.wait(lambda: self.js(f"!!{query} && !{query}.disabled"))
+        QTest.qWait(250)
+        rect = self.js(f"JSON.stringify({query}.getBoundingClientRect())")
+        r = json.loads(rect)
+        point = QPoint(round(r["x"]+r["width"]/2), round(r["y"]+r["height"]/2))
+        QTest.mouseClick(self.w.focusProxy(), Qt.LeftButton, Qt.NoModifier, point)
+        QTest.qWait(400)
+
+    def snap(self, name):
+        if os.environ.get("TFT_TEST_PREVIEWS"):
+            QTest.qWait(650)
+            pixmap = self.w.grab().scaledToWidth(self.w.width(), Qt.SmoothTransformation)
+            self.assertTrue(pixmap.save(str(Path(os.environ["TFT_TEST_PREVIEWS"]) / (name+".png"))))
+
+    def test_confirm_controls_logs_and_layout(self):
+        self.w.show()
+        self.wait(lambda: self.js("!!document.querySelector('.scanRow button:enabled') && document.querySelector('.scene').naturalWidth>0"), 40)
+        self.scan.assert_not_called()
+        self.assertFalse(self.b.running)
+        self.wait(lambda: self.js("document.querySelectorAll('[data-glass-ready]').length >= 2"))
+        self.assertTrue(self.js("!!document.createElement('canvas').getContext('webgl2')"))
+        self.snap("home")
+        self.click("header [role=radio]", 1)
+        self.wait(lambda: self.js("!!document.querySelector('.fields')"))
+        self.js("""(()=>{let e=document.querySelector('.field input');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'3');
+          e.dispatchEvent(new Event('input',{bubbles:true}))})()""")
+        self.wait(lambda: self.js("document.querySelector('footer').innerText.includes('3 trận')"))
+        self.click("header [role=radio]", 2)
+        self.wait(lambda: self.js("!!document.querySelector('textarea')"))
+        self.click("header [role=radio]", 0)
+        self.scan.assert_not_called()
+        self.click(".scanRow button")
+        self.wait(lambda: self.js("document.querySelectorAll('.device').length===2"))
+        self.assertFalse(self.b.running)
+        self.click(".actions>button:last-child")
+        self.wait(lambda: self.js("!!document.querySelector('[role=alertdialog]')"))
+        self.assertFalse(self.b.running)
+        self.snap("confirm")
+        self.click("[role=alertdialog] button")
+        self.wait(lambda: self.js("!document.querySelector('[role=alertdialog]')"))
+        self.assertFalse(self.b.running)
+        release = threading.Event()
+
+        def simulate(bot):
+            bot.sotran = bot.tab_index
+            bot.log("Đang nhận diện màn hình.")
+            bot.log("Đang trong trận")
+            bot.log(f"Thời gian còn lại: 0{bot.tab_index}:30")
+            release.wait(30)
+            if not tool.STOP_BOT:
+                bot.sotran = bot.gioi_han_tran
+                bot.log("done")
+
+        with patch.object(tool.AutoBot, "chay_tu_choi", simulate):
+            try:
+                self.click(".actions>button:last-child")
+                self.click("[role=alertdialog] button", 1)
+                self.wait(lambda: len(self.b.running)==2)
+                self.wait(lambda: self.js("document.querySelectorAll('.console .entry').length>=8"))
+                for i in range(2):
+                    text = self.js(f"document.querySelectorAll('.device')[{i}].innerText")
+                    self.assertIn(f"0{i+1}:30", text)
+                    self.assertNotIn(f"còn lại: 0{2-i}:30", text)
+                    self.assertIn("/ 3 trận", text)
+                self.snap("terminals")
+                self.click("button[title='Tạm dừng']")
+                self.assertTrue(tool.PAUSE_BOT)
+                self.click("button[title='Tiếp tục']")
+                self.assertFalse(tool.PAUSE_BOT)
+                self.click("button[title='Phóng to']")
+                self.assertEqual(self.js("document.querySelectorAll('.device').length"), 1)
+                self.click("button[title='Thu nhỏ']")
+                self.w.resize(780,560)
+                self.wait(lambda: self.js("!!document.querySelector('.pages')"))
+                self.click("button[title='Sáng']")
+                self.assertEqual(self.js("document.documentElement.dataset.theme"), "light")
+                self.click("button[aria-label='Trang sau']")
+                self.wait(lambda: self.js("document.querySelector('.machine').innerText.includes('02')"))
+                self.snap("small")
+            finally:
+                release.set()
+            self.wait(lambda: not self.b.running)
+            self.wait(lambda: self.js("document.querySelector('.status').textContent==='done'"))
+
+    def test_stop_and_validation(self):
+        with self.assertRaises(ValueError):
+            self.b.dispatch({"op":"start","confirmed":False})
+        with self.assertRaises(ValueError):
+            self.b.dispatch({"op":"scan","adb":"adb","ports":"-1"})
+        self.b.running.add("test")
+        self.b.dispatch({"op":"stop"})
+        self.assertTrue(tool.STOP_BOT)
+        self.assertTrue(self.b.running)
+        self.b.deliver({"kind":"end","device":"test","status":"Đã dừng"})
+        self.assertFalse(self.b.running)
+
+    def test_roster_through_desktop(self):
+        self.b.account_file.write_text("MayXanh\nMayVang\nMayDo", encoding="utf8")
+        self.w.show()
+        self.wait(lambda: self.js("!!document.querySelector('.scanRow button:enabled')"), 40)
+        self.click("header [role=radio]", 2)
+        self.click("#confirm-account")
+        self.click("header [role=radio]", 0)
+        self.click(".scanRow button")
+        self.wait(lambda: self.js("document.querySelectorAll('.device').length===2"))
+        played = []
+        def fake_play(bot):
+            played.append((bot.config["progress_key"],bot.config.get("confirm_account")))
+            bot.sotran = bot.gioi_han_tran
+            bot.log("Đủ trận")
+        def fake_capture(bot):
+            # A logged-in game screen, confirmed manually in the desktop UI.
+            bot.screen_img = object()
+            return True
+        with patch.object(tool.AutoBot, "chup", fake_capture), \
+                patch("account_flow.account_screen", return_value=(None, None)), \
+                patch.object(tool.AutoBot, "chay_tu_choi", fake_play), \
+                patch.object(gui.Handoff, "logout", return_value=True):
+            try:
+                self.click(".actions>button:last-child")
+                self.wait(lambda: self.js("document.body.innerText.includes('Chạy theo acc.txt?')"))
+                self.click("[role=alertdialog] button",1)
+                self.wait(lambda: len(self.b.gates)==2)
+                self.wait(lambda: self.js("document.querySelectorAll('.assignment button').length===2"))
+                self.assertFalse(played)
+                self.assertEqual(self.js("document.querySelector('.assignment b').innerText"),"MayXanh")
+                self.snap("roster")
+                self.click(".assignment button")
+                self.wait(lambda: self.js("document.querySelector('.assignment b').innerText==='MayDo'"))
+                self.assertEqual(len(played),1)
+                self.click(".assignment button",1)
+                self.wait(lambda: len(self.b.running)==1)
+                self.click(".assignment button")
+                self.wait(lambda: not self.b.running)
+                self.assertEqual(len(set(played)),3)
+                self.assertTrue(all(flag for _,flag in played))
+                self.wait(lambda: self.js("document.body.innerText.includes('3/3 tài khoản')"))
+            finally:
+                self.b.stop()
+                self.wait(lambda: not self.b.running)
+
+    def test_account_roundtrip(self):
+        self.assertEqual(self.b.dispatch({"op":"save","text":"MayXanh\nMayVang"}),2)
+        self.assertEqual(self.b.dispatch({"op":"read"}),"MayXanh\nMayVang")
+
+    def test_scan_tab_file_never_sends_other_columns_or_overwrites(self):
+        source = "\ufeff# note\tprivate\r\nA\tprivate\nB\tprivate\tother\n\nC\tprivate\nD\tprivate"
+        self.b.account_file.write_bytes(source.encode("utf8"))
+        snapshot = self.b.dispatch({"op":"scan_accounts"})
+        self.assertEqual(snapshot, {"text":"A\nB\nC\nD", "count":4, "readonly":True})
+        self.assertEqual(self.b.dispatch({"op":"read"}), snapshot["text"])
+        self.assertEqual(self.b.dispatch({"op":"plan","limit":2}), gui.plan(list("ABCD"),2))
+        with self.assertRaisesRegex(ValueError,"nhiều cột"):
+            self.b.dispatch({"op":"save","text":"new"})
+        self.assertEqual(self.b.account_file.read_bytes(),source.encode("utf8"))
+        for bad in ["\tprivate", "A\tprivate\na\tother", "A\tprivate\n \tprivate"]:
+            self.b.account_file.write_text(bad, encoding="utf8")
+            reply = self.b.request('{"op":"scan_accounts"}')
+            self.assertIn("error", json.loads(reply))
+            self.assertNotIn("private", reply)
+
+    def test_space_columns_only_expose_names(self):
+        data = (b"\xef\xbb\xbfAn  hidden part\r\nBinh hidden\n\n"
+                b"Chi\tignored\nDung \t\xff\xfe\n# comment here\n")
+        self.b.account_file.write_bytes(data)
+        view = self.b.dispatch({"op":"scan_accounts"})
+        self.assertEqual(view, {"text":"An\nBinh\nChi\nDung", "count":4, "readonly":True})
+        self.assertEqual(self.b.dispatch({"op":"read"}), view["text"])
+        self.assertEqual(self.b.dispatch({"op":"plan","limit":1}),
+                         gui.plan(["An","Binh","Chi","Dung"],1))
+        with self.assertRaisesRegex(ValueError,"nhiều cột"):
+            self.b.dispatch({"op":"save","text":"new"})
+        self.assertEqual(self.b.account_file.read_bytes(), data)
+        self.b.account_file.write_text("An hidden\nan other",encoding="utf8")
+        response = self.b.request('{"op":"scan_accounts"}')
+        self.assertIn("trùng",response)
+        self.assertNotIn("hidden",response)
+        self.assertNotIn("other",response)
+
+    def test_plain_list_comments_and_spaces_do_not_lock_editor(self):
+        self.b.account_file.write_text("# note here\n An  \nBinh\n",encoding="utf8")
+        snapshot = self.b.dispatch({"op":"scan_accounts"})
+        self.assertFalse(snapshot["readonly"])
+        self.assertEqual(snapshot["count"],2)
+        with self.assertRaises(ValueError):
+            self.b.dispatch({"op":"save","text":"An hidden"})
+
+    def test_readonly_tab_file_refreshes_in_ui(self):
+        self.b.account_file.write_text("A\tprivate\nB\tprivate",encoding="utf8")
+        self.w.show()
+        self.wait(lambda: self.js("!!document.querySelector('.scanRow button:enabled')"), 40)
+        self.click("header [role=radio]", 2)
+        self.wait(lambda: self.js("document.querySelector('textarea')?.readOnly"))
+        self.assertEqual(self.js("document.querySelector('textarea').value"),"A\nB")
+        self.assertFalse(self.js("document.body.innerText.includes('private')"))
+        self.b.account_file.write_text("A private\nB private\nC  private\nD private",encoding="utf8")
+        self.click(".account .sheetHead button")
+        self.wait(lambda: self.js("document.querySelector('textarea').value.endsWith('D')"))
+        self.assertIn("4 tài khoản",self.js("document.querySelector('.account').innerText"))
+        self.snap("tab_file")
+
+    def test_changed_list_requires_fresh_confirmation(self):
+        self.b.devices = self.devices
+        self.b.dispatch({"op":"save","text":"MayXanh"})
+        checked = self.b.dispatch({"op":"plan","limit":2})
+        self.b.account_file.write_text("MayDo", encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "acc.txt đã thay đổi"):
+            self.b.dispatch({"op":"start", "confirmed":True, "devices":self.devices,
+                             "signature":checked["signature"],
+                             "config":dict(gioi_han_tran=2, x_thoat=0, y_thoat=0,
+                                           threshold_normal=.75, threshold_thoat=.65)})
+        self.assertFalse(self.b.running)
+        self.assertFalse(self.b.gates)
+
+    def test_pending_name_is_saved_by_save_list(self):
+        self.w.show()
+        self.wait(lambda: self.js("!!document.querySelector('.scanRow button:enabled')"), 40)
+        self.click("header [role=radio]", 2)
+        self.wait(lambda: self.js("!!document.querySelector('.accountFields input')"))
+        self.js("""(()=>{let e=document.querySelector('.accountFields input');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'MayXanh');
+          e.dispatchEvent(new Event('input',{bubbles:true}))})()""")
+        self.wait(lambda: self.b.dirty, 3)
+        self.click(".account .sheetHead button")
+        self.wait(lambda: not self.b.dirty)
+        self.assertEqual(self.b.dispatch({"op":"read"}),"MayXanh")
+        self.assertEqual(self.js("document.querySelector('.accountFields input').value"),"")
+        self.snap("names")
+
+    def test_reject_password_pair_without_overwrite(self):
+        self.b.dispatch({"op":"save","text":"MayXanh\nMayVang"})
+        with self.assertRaises(ValueError):
+            self.b.dispatch({"op":"save","text":"sample|demo"})
+        self.assertEqual(self.b.dispatch({"op":"read"}),"MayXanh\nMayVang")
+
+
+if __name__ == "__main__":
+    unittest.main()

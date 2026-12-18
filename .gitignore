@@ -1,0 +1,12 @@
+acc.txt
+acc.txt.tmp
+accounts.txt
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.venv/
+.vscode/
+.taste-skill/
+bang_toa_do.png
