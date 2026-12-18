@@ -2,6 +2,7 @@ acc.txt
 acc.txt.tmp
 accounts.txt
 *.xlsx
+!/test.xlsx
 *.xls
 *.xlsm
 *.sqlite3*
