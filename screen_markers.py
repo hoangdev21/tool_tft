@@ -62,7 +62,7 @@ def menu_target(frame):
 
     if locate("settings_title", 65, 40, 228, 113, .82):
         if locate("general", 69, 111, 229, 177, .78):
-            pos = locate("logout", 245, 168, 489, 225, .88)
+            pos = locate("logout", 245, 168, 489, 225, .80)
             if pos:
                 return "logout", pos
         return "menu_unknown", None
