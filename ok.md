@@ -30,9 +30,11 @@ Thanh trên cùng điều khiển cả nhóm. **Bắt đầu tất cả** dùng 
 ## Lưu user theo từng máy
 
 1. Bấm **Bắt đầu** dưới nhật ký của máy. Dán tên user vào **Tên tài khoản** rồi bấm **Tiếp tục**. Mỗi máy có mục tiêu riêng. Chỉ dán một tên viết liền, tối đa 64 ký tự. Đăng nhập trực tiếp trong Riot. Tool dùng tên bạn nhập để theo dõi và không đối chiếu danh tính trong game.
-2. Khi bot nhận diện nút **Bắt đầu** trong phòng chờ TFT, máy chuyển sang **Chờ số trận**. Kiểm tra trong game rồi nhập tổng số trận của lượt trên thẻ máy và bấm **Xác nhận**. Ví dụ, nếu đã chơi 2 trận và muốn chạy thêm 3 trận, nhập 5. Bot quét lại màn hình và chỉ hỏi một lần trong lượt chạy. Bấm **Kết thúc** để dừng khi đang chờ.
+2. Khi thấy nút **CHƠI** ở sảnh TFT, bot dừng trước khi bấm và hiện **Chờ số trận**. Nếu đã ở màn hình chọn chế độ hoặc phòng chờ, bot cũng chờ xác nhận tại đó. Kiểm tra trong game rồi nhập tổng số trận của lượt trên thẻ máy và bấm **Xác nhận**. Ví dụ, nếu đã chơi 2 trận và muốn chạy thêm 3 trận, nhập 5. Bot quét lại màn hình và chỉ hỏi một lần trong lượt chạy. Bấm **Kết thúc** để dừng khi đang chờ.
 3. Mở thẻ **Tài khoản** để xem tên, cổng máy, tiến độ và thời gian cập nhật. Khi đủ trận, bot về phòng chờ, đăng xuất rồi cập nhật **done** và dừng trên máy đó. Nếu bot đang **Chờ đăng xuất**, hãy đăng xuất trong game trước khi bấm **Đã đăng xuất**.
-4. Để chạy user tiếp theo, bấm **Bắt đầu** trên máy đó và dán tên mới. Muốn tiếp tục lượt dở, nhập đúng tên cũ trên cùng cổng ADB. Khi đến phòng chờ, bot gợi ý mục tiêu đã lưu. Một lượt đã **done** luôn được giữ lại khi bắt đầu lượt mới.
+4. Để chạy user tiếp theo, bấm **Bắt đầu** trên máy đó và dán tên mới. Muốn tiếp tục lượt dở, nhập đúng tên cũ trên cùng cổng ADB. Khi chờ xác nhận, bot gợi ý mục tiêu đã lưu. Một lượt đã **done** luôn được giữ lại khi bắt đầu lượt mới.
+
+Trong thẻ **Tài khoản**, số thứ tự đánh theo các lượt đang hiển thị. Tên, số thứ tự và thanh tiến độ dùng chung màu cho cùng một user. Dùng ô tìm kiếm để lọc theo tên hoặc cổng máy. Các nút trạng thái đếm số lượt khớp với từ khóa. Cuối bảng là tổng số tài khoản riêng biệt, số lượt và số trận theo bộ lọc đang chọn.
 
 Lịch sử lưu cục bộ ở `%LOCALAPPDATA%\TFTAutoBot\runs.sqlite3`. Tool không cần đọc hoặc ghi `acc.txt`. Không nhập mật khẩu hoặc OTP vào tool. Nếu để trống tên hoặc dùng **Bắt đầu tất cả**, tool không ghi lịch sử theo user. Chạy cả nhóm giữ đăng nhập khi đủ trận.
 

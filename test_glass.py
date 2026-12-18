@@ -459,6 +459,36 @@ class GlassTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.b.dispatch({"op":"save","text":"An hidden"})
 
+    def test_account_history_colors_filters_and_layout(self):
+        rows=[dict(id=i+1,name=name,device="127.0.0.1:"+str(16416+i%2*32),
+                   games=games,target=goal,status=status,updated=1797583000-i*60)
+              for i,(name,games,goal,status) in enumerate([
+                  ("MayXanh#VN",1,3,"Đang chạy"),("GioMua",3,4,"Đang chạy"),
+                  ("NangMai",5,5,"done"),("SongBien",0,0,"Đã dừng"),
+                  ("MayXanh#VN",2,2,"done"),("TenTaiKhoan"+"a"*50,0,1,"Đã dừng")])]
+        with patch.object(gui,"history",return_value=rows):
+            self.w.show()
+            self.wait(lambda:self.js("!!document.querySelector('.scanRow button:enabled')"),40)
+            self.click("header [role=radio]",2)
+            self.wait(lambda:self.js("document.querySelectorAll('.historyRow').length===6"))
+            self.assertIn("5 tài khoản",self.js("document.querySelector('.history').innerText"))
+            colors=json.loads(self.js("JSON.stringify(Array.from(document.querySelectorAll('.historyRow b'),el=>getComputedStyle(el).color))"))
+            self.assertEqual(len(set(colors)),5)
+            self.assertEqual(colors[0],colors[4])
+            self.snap("history_dark")
+            self.click(".historyFilters button",2)
+            self.wait(lambda:self.js("document.querySelectorAll('.historyRow').length===2"))
+            self.assertTrue(self.js("Array.from(document.querySelectorAll('.historyRow')).every(el=>el.innerText.includes('done'))"))
+            self.click(".historyFilters button",0)
+            self.w.resize(760,540)
+            self.click("button[title='Sáng']")
+            self.snap("history_light")
+            self.assertTrue(self.js("Array.from(document.querySelectorAll('.history,.historyRow,.historyFilters,.historyList')).every(e=>e.scrollWidth<=e.clientWidth+1)"))
+            self.js("""(()=>{let e=document.querySelector('.history input');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'16448');
+                e.dispatchEvent(new Event('input',{bubbles:true}))})()""")
+            self.wait(lambda:self.js("document.querySelectorAll('.historyRow').length===3"))
+
     def test_accounts_tab_ignores_old_file(self):
         self.b.account_file.write_bytes(b"\xff")
         self.w.show()

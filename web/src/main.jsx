@@ -1,3 +1,4 @@
+import AccountHistory from './AccountHistory'
 import React, {useEffect, useRef, useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Field,FieldLabel} from '@ui-sdk/react/field'
@@ -324,16 +325,7 @@ function App(){
         <p className="helper">{locked?'Có thể chỉnh cấu hình khi bot dừng và quét xong.':!settingsOK?'Nhập số trận nguyên dương, ngưỡng từ 0.1 đến 1 và tọa độ nguyên.':dirtyScan?'Đã thay đổi kết nối. Quét lại để cập nhật danh sách máy.':'Thay đổi áp dụng cho lần chạy tiếp theo.'}</p>
       </section>
     </main>}
-    {page==='accounts'&&<main className="formPage"><section className="sheet history" aria-label="Tài khoản">
-      <div className="sheetHead"><h1>Tài khoản</h1><span>{history.filter(r=>r.status==='done').length} / {history.length} lượt hoàn tất</span></div>
-      {!history.length&&<p className="helper">Bấm Bắt đầu trên từng máy và dán tên tài khoản để theo dõi lượt chạy ở đây.</p>}
-      <ol>{history.map((row,i)=><li key={i} className="historyRow">
-        <div><b title={row.name}>{row.name}</b><span className={'status '+(row.status==='done'?'active':'waiting')}><i/>{row.status}</span></div>
-        <div><span>{row.target?row.games+' / '+row.target+' trận':'Chưa đặt số trận'} · {row.device}</span>
-          <time>{new Date(row.updated*1000).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit',year:'numeric'})}</time>
-        </div>
-      </li>)}</ol>
-    </section></main>}
+    {page==='accounts'&&<AccountHistory rows={history}/>}
     <footer>
       <div className="notice" role="status"><i className={busy?'live':''}/><span title={notice}>{notice}</span></div>
       {page==='monitor'&&count>1&&!focus&&<div className="pages">
@@ -350,7 +342,7 @@ function App(){
           'Chạy bot trên '+devices.length+' máy?'}</GlassDialogTitle>
         <GlassDialogDescription>{intent.op==='logout'?
           'Bot sẽ dừng trên máy này và đăng xuất tài khoản đang mở. Tiến độ được giữ lại. Hãy về sảnh trước khi đăng xuất.':
-          intent.device?'Dán tên user. Khi thấy nút Bắt đầu trong TFT, bot sẽ chờ bạn kiểm tra và xác nhận số trận.':
+          intent.device?'Dán tên user. Khi thấy nút CHƠI ở sảnh TFT, bot sẽ chờ bạn xác nhận số trận trước khi bấm.':
           'Chạy tài khoản đang mở, không lưu tên. Để lưu từng user, hãy bấm Bắt đầu trên từng máy.'}</GlassDialogDescription>
         {intent.op==='start'&&intent.device&&<div className="matchPrompt">
           <label className="directName">Tên tài khoản

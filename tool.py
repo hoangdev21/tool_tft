@@ -542,7 +542,7 @@ class AutoBot:
         self.last_bucket = None
         confirm_limit = self.config.get("confirm_limit")
         if confirm_limit:
-            self.log("Đang tìm phòng chờ. Bot sẽ chờ xác nhận trước khi bấm BẮT ĐẦU.")
+            self.log("Đang tìm nút CHƠI ở sảnh. Bot sẽ chờ bạn xác nhận số trận trước khi bấm.")
         else:
             self.log(f"Đang nhận diện màn hình. Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận.")
         names = {"unknown": "Chưa rõ màn hình hoặc đang tải. Chờ và quét lại.",
@@ -570,7 +570,7 @@ class AutoBot:
             if stage in ("unknown", "locked", "loading", "login_form"):
                 self.sleep_and_check(.8)
                 continue
-            if stage == "batdau" and confirm_limit:
+            if confirm_limit and stage in ("choi", "dauthuong", "batdau"):
                 selected = confirm_limit(self)
                 if not selected or should_stop(self):
                     return

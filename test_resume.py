@@ -36,13 +36,13 @@ class ResumeTests(unittest.TestCase):
         bot.chay_tu_choi()
         return bot
 
-    def test_wait_for_room_once_then_rescan(self):
+    def test_confirm_before_play_then_rescan_without_prompting_twice(self):
         events = []
         def confirm(bot):
             events.append("confirm")
             return 3
         bot = tool.AutoBot("A",1,config={"confirm_limit":confirm})
-        frames = iter([("choi",(1,1)),("batdau",(2,2)),("loading",None),
+        frames = iter([("choi",(1,1)),("loading",None),("choi",(2,2)),
                        ("batdau",(3,3)),("batdau",(4,4))])
         def screen():
             frame = next(frames,None)
@@ -54,8 +54,16 @@ class ResumeTests(unittest.TestCase):
         bot.sleep_and_check = bot.log = Mock()
         bot.click = lambda x,y: events.append((x,y))
         bot.chay_tu_choi()
-        self.assertEqual(events,[(1,1),"confirm",(3,3)])
+        self.assertEqual(events,["confirm",(2,2),(3,3)])
         self.assertEqual(bot.gioi_han_tran,3)
+
+    def test_already_in_room_still_requires_confirmation(self):
+        bot = tool.AutoBot("A",1,config={"confirm_limit":lambda bot:None})
+        bot._screen = Mock(side_effect=[("batdau",(3,3))])
+        bot.log = Mock()
+        bot.click = Mock()
+        bot.chay_tu_choi()
+        bot.click.assert_not_called()
 
     def test_independent_clocks_and_restart(self):
         self.run_frames("A", ["game"])
