@@ -70,7 +70,11 @@ Nếu chưa có mốc lưu, bot tính từ lúc đầu tiên nhận ra đang tro
 
 Nếu TFT báo **Bạn đã mất kết nối** và còn trận đang diễn ra, sau khi bạn xác nhận chạy, bot nhận diện tiêu đề cùng nút **Kết nối lại**. Bot quay lại trận cũ và giữ đồng hồ nếu đã có mốc lưu. Khi thấy màn hình tải, bot chờ game hiển thị bước tiếp theo.
 
-Khi sao chép tool, giữ `gui_tool.py`, `tool.py`, `roster.py`, `account_flow.py`, `screen_markers.py`, `account_markers.npz` và các ảnh `.png` cùng thư mục.
+Sau **Chọn vị trí sau Mua XP (3/3)**, bot tìm bánh răng góc phải. Nếu cửa hàng đang che nút, bot tìm nút tròn màu vàng để thu gọn cửa hàng. Bot kiểm tra vị trí trên hai ảnh liên tiếp trước khi bấm. Nhật ký ghi lại vị trí bấm hoặc lý do đang chờ.
+
+Bot chỉ bấm **ĐẦU HÀNG** khi nút sáng đỏ và chỉ tìm dấu xác nhận sau khi đã gửi lệnh đầu hàng. Nếu sau 8 giây vẫn thấy bàn đấu, bot kiểm tra lại Cài đặt. Chỉ khi thấy màn hình kết quả, bot mới cộng trận.
+
+Khi sao chép tool, giữ `gui_tool.py`, `tool.py`, `match_exit.py`, `tribute.py`, `roster.py`, `account_excel.py`, `account_flow.py`, `screen_markers.py`, `account_markers.npz` và các ảnh `.png` cùng thư mục.
 
 ## Cài trên máy mới
 

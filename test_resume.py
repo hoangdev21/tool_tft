@@ -109,23 +109,29 @@ class ResumeTests(unittest.TestCase):
         import cv2
         import numpy as np
         bot = tool.AutoBot("loading", 1)
-        bot.chup = lambda: True
+        def capture():
+            bot.screen_img = frame
+            return True
+        bot.chup = capture
         bot._screen_size = (960, 540)
-        bot.screen_img = np.zeros((540, 960, 3), dtype=np.uint8)
+        frame = np.zeros((540, 960, 3), dtype=np.uint8)
         tile = bot._resize_template(cv2.imread("dauthuong.png"))
         h, w = tile.shape[:2]
-        bot.screen_img[180:180+h, 410:410+w] = tile
+        frame[180:180+h, 410:410+w] = tile
         self.assertEqual(bot._screen()[0], "dauthuong")
-        bot.screen_img[506:516,205:660] = (41,28,22)
-        bot.screen_img[506,205:660] = (153,112,45)
-        bot.screen_img[515,205:660] = (175,123,52)
+        frame[506:516,205:660] = (41,28,22)
+        frame[506,205:660] = (153,112,45)
+        frame[515,205:660] = (175,123,52)
         self.assertEqual(bot._screen(), ("loading", None))
         self.run_frames("loading", ["loading", "loading"]).click.assert_not_called()
 
     def test_direct_entry(self):
-        for stage in ("choi", "dauthuong", "batdau", "accept", "surrender", "confirm"):
+        for stage in ("choi", "dauthuong", "batdau", "accept", "surrender"):
             with self.subTest(stage=stage):
                 self.run_frames(stage, [stage]).click.assert_called_once_with(57, 482)
+        exit_bot = self.run_frames("exit", ["surrender", "confirm"])
+        self.assertEqual(exit_bot.click.call_count, 2)
+        self.assertEqual(exit_bot.action, 30)
         self.run_frames("other", ["unknown", "locked", "unknown"]).click.assert_not_called()
         final = self.run_frames("final", ["game", "result"], 1)
         final.click.assert_not_called()
@@ -144,7 +150,10 @@ class ResumeTests(unittest.TestCase):
         import numpy as np
         bot = tool.AutoBot("test", 1)
         bot._screen_size = (960, 540)
-        bot.chup = lambda: True
+        def capture():
+            bot.screen_img = frame
+            return True
+        bot.chup = capture
         for name, stage, x, y in [
             ("choi", "choi", 650, 420), ("batdau", "batdau", 650, 420),
             ("dauthuong", "dauthuong", 220, 100), ("chapnhan", "accept", 400, 380),
@@ -152,11 +161,16 @@ class ResumeTests(unittest.TestCase):
             ("choilai", "result", 400, 380), ("xacnhan", "confirm", 480, 300),
             ("dauhang", "surrender", 400, 300), (None, "unknown", 0, 0)]:
             with self.subTest(name=name):
-                bot.screen_img = np.zeros((540, 960, 3), dtype=np.uint8)
+                frame = np.zeros((540, 960, 3), dtype=np.uint8)
+                bot.action = 29 if name in ("xacnhan", "dauhang") else 0
+                bot.surrender_sent = False
                 if name:
                     tpl = bot._resize_template(cv2.imread(name + ".png"))
                     h, w = tpl.shape[:2]
-                    bot.screen_img[y:y+h, x:x+w] = tpl
+                    frame[y:y+h, x:x+w] = tpl
+                if name == "xacnhan":
+                    self.assertNotEqual(bot._screen()[0], "confirm")
+                    bot.surrender_sent = True
                 self.assertEqual(bot._screen()[0], stage)
 
 
