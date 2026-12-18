@@ -3,7 +3,7 @@ import threading
 import uuid
 
 import tool
-from screen_markers import account_screen, loading_screen, menu_target, reconnect_target
+from screen_markers import account_screen, loading_screen, login_form_error, menu_target, reconnect_target
 
 
 def logout_target(bot, actions):
@@ -50,20 +50,30 @@ def _scale_pt(bot, x_960, y_540):
     return round(x_960 * w / 960), round(y_540 * h / 540)
 
 
-def _fill_riot_form(bot, username, password):
-    # Measured on 960x540 Riot/VNG sign-in form:
-    # Username box: x=56..469, y=183..254 -> (262, 218)
-    # Password box: x=492..905, y=183..254 (avoid eye icon on right) -> (680, 218)
-    # Red arrow submit button: x=827..949, y=394..525 -> (888, 458)
-    ux, uy = _scale_pt(bot, 262, 218)
-    px, py = _scale_pt(bot, 680, 218)
+def _adb_clear_field(bot):
+    tool.run_adb(["-s", bot.port, "shell", "input keycombination 113 29; input keyevent 67"],
+                 capture_output=True, timeout=10)
+
+
+def _fill_riot_form(bot, username, password, clear=False):
+    # Measured on 960x540 Riot/VNG sign-in form (y=218 normal, y=278 when error banner shifts boxes down).
+    is_err = login_form_error(bot.screen_img)
+    y = 278 if is_err else 218
+    ux, uy = _scale_pt(bot, 262, y)
+    px, py = _scale_pt(bot, 680, y)
     sx, sy = _scale_pt(bot, 888, 458)
     bot.click(ux, uy)
     bot.sleep_and_check(.4)
+    if clear or is_err:
+        _adb_clear_field(bot)
+        bot.sleep_and_check(.2)
     _adb_input_text(bot, username)
     bot.sleep_and_check(.4)
     bot.click(px, py)
     bot.sleep_and_check(.4)
+    if clear or is_err:
+        _adb_clear_field(bot)
+        bot.sleep_and_check(.2)
     _adb_input_text(bot, password)
     bot.sleep_and_check(.6)
     bot.click(sx, sy)
@@ -80,6 +90,7 @@ class Handoff:
 
     def login(self, credentials=None):
         bot = self.bot
+        self.login_error = False
         wake = threading.Event()
         self.phase("Chờ đăng nhập", wake)
         manual = bot.config.get("confirm_account", False)
@@ -119,6 +130,10 @@ class Handoff:
                         bot.log("Đã điền tài khoản và mật khẩu. Đang chờ đăng nhập Riot...")
                     else:
                         bot.log("Đang chờ bạn hoàn tất đăng nhập Riot.")
+                elif screen == "form" and credentials and filled and login_form_error(bot.screen_img):
+                    self.login_error = True
+                    bot.log(f"Đăng nhập sai tài khoản hoặc mật khẩu ({credentials[0]}).")
+                    return False
                 ready = not manual and saw_form and not screen and not loading_screen(bot.screen_img) and (
                     reconnect_target(bot.screen_img) or any(
                         bot.tim_vi_tri_anh(t, .78, re_capture=False) for t in ("choi.png", "batdau.png")))

@@ -134,10 +134,10 @@ export default function AccountHistory({rows,machines,devices,paused,stopping,sc
               <td><div className="accountActions">
                 {row.active&&devTag&&<button disabled title={'Đang chạy trên '+devTag}>
                   <MonitorPlay/><span>{devTag}</span></button>}
-                {!!row.imported&&!row.active&&group!==2&&group!==7&&<button disabled={scanning||paused||stopping}
+                {!!row.imported&&!row.active&&group!==2&&group!==7&&group!==4&&<button disabled={scanning||paused||stopping}
                   title="Chọn máy" aria-label={'Chọn máy cho '+row.name} onClick={()=>setModal({kind:'assign',row})}>
                   <MonitorPlay/><span>Chọn máy</span></button>}
-                {!!row.imported&&!row.active&&(group===2||group===7)&&<button disabled={excelBusy}
+                {!!row.imported&&!row.active&&(group===2||group===7||group===4)&&<button disabled={excelBusy}
                   title="Chuyển lại thành chưa xong để chạy tiếp" aria-label={'Mở lại '+row.name}
                   onClick={async()=>{
                     try{await rpc('reopen_account',{key:row.key});notify('Đã mở lại tài khoản '+row.name+'.')}

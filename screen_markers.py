@@ -45,6 +45,19 @@ def account_screen(frame):
     return ("entry", button) if button else (None, None)
 
 
+def login_form_error(frame):
+    """Detect Riot's purple error banner and tinted inputs on the sign-in form."""
+    if frame is None:
+        return False
+    h, w = frame.shape[:2]
+    if h >= w:
+        return False
+    grid = frame if (w, h) == (960, 540) else cv2.resize(frame, (960, 540))
+    b, g, r = [grid[:, :, i].astype(np.int16) for i in range(3)]
+    purple = (r - g > 8) & (b - g > 8)
+    return bool(purple[170:235, 40:750].mean() > .08 and purple[245:315, 60:460].mean() > .35)
+
+
 def menu_target(frame):
     """Map the 960×540 reference to the current frame. Only the first row is eligible."""
     h, w = frame.shape[:2]

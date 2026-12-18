@@ -177,6 +177,7 @@ def claim_next_excel_account(device, active):
         rows = db.execute("""SELECT r.task, r.name, r.games, r.target, a.secret
                              FROM runs r JOIN excel_accounts a USING(task)
                              WHERE r.status NOT IN ('done', 'Chưa có Tri Ân')
+                               AND r.status NOT LIKE 'Lỗi%'
                              ORDER BY CASE WHEN r.status='Chưa chạy' THEN 0 ELSE 1 END, r.rowid ASC""").fetchall()
         for task, name, games, target, secret in rows:
             if task in active:
@@ -201,8 +202,8 @@ def reopen_run(key, active):
         if not row or not row[3]:
             raise ValueError("Không tìm thấy tài khoản Excel.")
         status, games, target, _ = row
-        if status not in ("done", "Chưa có Tri Ân"):
-            raise ValueError("Tài khoản này chưa ở trạng thái hoàn tất hoặc Chưa có Tri Ân.")
+        if status not in ("done", "Chưa có Tri Ân") and not status.startswith("Lỗi"):
+            raise ValueError("Tài khoản này chưa ở trạng thái hoàn tất, Lỗi hoặc Chưa có Tri Ân.")
         next_status = "Đã dừng" if games > 0 else "Chưa chạy"
         next_target = 0 if (target and games >= target) else target
         db.execute("UPDATE runs SET status=?, target=?, device='', updated=? WHERE task=?",

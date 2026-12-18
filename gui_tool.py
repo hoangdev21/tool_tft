@@ -141,18 +141,39 @@ class Bridge(QObject):
                 bot = tool.AutoBot(device, index, log_callback=log, config=local_cfg)
                 if task:
                     bot._restore()
-                if next_creds:
+                creds = next_creds or local_cfg.pop("excel_credentials", None)
+                if creds:
                     flow = Handoff(bot, self.received.emit)
-                    if not flow.login(credentials=next_creds) or tool.should_stop(bot):
-                        break
-                    flow.phase("Đang chạy")
+                    if next_creds is None:
+                        if not flow.logout() or tool.should_stop(bot):
+                            break
                     next_creds = None
-                elif local_cfg.get("excel_credentials"):
-                    creds = local_cfg.pop("excel_credentials")
-                    flow = Handoff(bot, self.received.emit)
-                    if not flow.logout() or tool.should_stop(bot):
-                        break
                     if not flow.login(credentials=creds) or tool.should_stop(bot):
+                        if getattr(flow, "login_error", False) and not tool.should_stop(bot):
+                            if task:
+                                update_run(task, bot.sotran, "Lỗi: Đăng nhập sai", bot.gioi_han_tran)
+                                self.received.emit(dict(kind="history"))
+                            nxt = self.claim_next_excel(device) if local_cfg.get("auto_excel_chain") else None
+                            if nxt:
+                                next_key, next_name, next_games, next_target, next_secret = nxt
+                                task = next_key
+                                completed_excel = False
+                                last_count = None
+                                local_cfg = {**local_cfg, "progress_key": next_key, "label": next_name,
+                                             "saved_games": next_games, "excel_account": True,
+                                             "gioi_han_tran": next_target or default_limit}
+                                local_cfg.pop("manual_limit", None)
+                                if "limit_requests" in local_cfg:
+                                    q = SimpleQueue()
+                                    local_cfg["limit_requests"] = q
+                                    self.limit_requests[device] = (next_name, q)
+                                self.received.emit(dict(kind="label", device=device, name=next_name))
+                                self.received.emit(dict(kind="limit", device=device, limit=local_cfg["gioi_han_tran"],
+                                                        games=next_games, manual=False))
+                                self.received.emit(dict(kind="history"))
+                                next_creds = (next_name, next_secret)
+                                continue
+                            status = "Lỗi: Đăng nhập sai"
                         break
                     flow.phase("Đang chạy")
                 resume_logout = bool(task and bot.sotran >= bot.gioi_han_tran)
