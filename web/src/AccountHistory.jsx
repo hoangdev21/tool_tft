@@ -119,9 +119,11 @@ export default function AccountHistory({rows,machines,devices,paused,stopping,sc
             const Icon=row.status==='Đang đăng xuất'?LogOut:icons[group]
             const updated=new Date(row.updated*1000)
             const pauseLabel=group===5?'Tiếp tục':'Tạm dừng'
+            const devIdx=row.device?devices.indexOf(row.device):-1
+            const devTag=devIdx>=0?'Máy '+String(devIdx+1).padStart(2,'0'):row.device
             return <tr className="historyRow" key={row.key} style={{'--hue':hue}}>
               <td><span className="runIndex">{String(start+i+1).padStart(2,'0')}</span></td>
-              <td><div className="runName"><b>{row.name}</b><code>{row.device||'Chưa gán máy'}</code></div></td>
+              <td><div className="runName"><b>{row.name}</b><code>{row.device?(devIdx>=0?devTag+' · '+row.device:row.device):'Chưa gán máy'}</code></div></td>
               <td><Password row={row} rpc={rpc} notify={notify}/></td>
               <td><div className="runGames">{row.target?
                 <><span><strong>{row.games}</strong> / {row.target}</span>
@@ -130,9 +132,18 @@ export default function AccountHistory({rows,machines,devices,paused,stopping,sc
               <td><span className={'runState state'+group}><Icon size={14}/>{group===2?'Hoàn tất':row.status}</span></td>
               <td className="timeCol"><time dateTime={updated.toISOString()}>{clock.format(updated)}<small>{date.format(updated)}</small></time></td>
               <td><div className="accountActions">
+                {row.active&&devTag&&<button disabled title={'Đang chạy trên '+devTag}>
+                  <MonitorPlay/><span>{devTag}</span></button>}
                 {!!row.imported&&!row.active&&group!==2&&<button disabled={scanning||paused||stopping}
                   title="Chọn máy" aria-label={'Chọn máy cho '+row.name} onClick={()=>setModal({kind:'assign',row})}>
                   <MonitorPlay/><span>Chọn máy</span></button>}
+                {!!row.imported&&!row.active&&group===2&&<button disabled={excelBusy}
+                  title="Chuyển lại thành chưa xong để chạy tiếp" aria-label={'Mở lại '+row.name}
+                  onClick={async()=>{
+                    try{await rpc('reopen_account',{key:row.key});notify('Đã mở lại tài khoản '+row.name+'.')}
+                    catch(e){notify(e.message)}
+                  }}>
+                  <RefreshCw/><span>Mở lại</span></button>}
                 {row.canPause&&<button className="historyPause" disabled={paused||stopping}
                   title={paused?'Hãy tiếp tục cả nhóm trên thẻ Theo dõi':pauseLabel}
                   aria-label={pauseLabel+' '+row.name+' '+row.device} onClick={()=>onPause(row.device)}>
@@ -176,7 +187,7 @@ export default function AccountHistory({rows,machines,devices,paused,stopping,sc
       </Prompt>}
       {modal?.kind==='assign'&&<Prompt title="Chọn máy" close={close}
         action={<button disabled={!canScan} onClick={onScan}><RefreshCw/>{scanning?'Đang quét…':'Quét máy'}</button>}>
-        <p>Chọn máy đã đăng nhập <b>{modal.row.name}</b> trong TFT.</p>
+        <p>Chọn máy đang ở sảnh (hoặc màn hình đăng nhập). Bot sẽ tự đăng xuất và đăng nhập <b>{modal.row.name}</b>.</p>
         {!devices.length&&<p className="caution">Chưa tìm thấy máy. Hãy mở giả lập rồi bấm Quét máy.</p>}
         <div className="deviceChoices">{devices.map((device,i)=>
           <button key={device} disabled={machines[device]?.active||scanning||paused||stopping}

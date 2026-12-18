@@ -382,8 +382,8 @@ function App(){
           'Chỉ áp dụng cho lượt kế tiếp trên máy này. Để trống để bot tự đọc Nhiệm Vụ Tri Ân.'):
           intent.op==='logout'?
           'Bot sẽ dừng trên máy này và đăng xuất tài khoản đang mở. Tiến độ được giữ lại. Hãy về sảnh trước khi đăng xuất.':
-          intent.account?'Xác nhận đã đăng nhập đúng tài khoản '+intent.account.name+' trong game trên máy này. '+
-            (intent.manualLimits?.[intent.device]?'Chạy theo mục tiêu '+intent.manualLimits[intent.device]+' trận.':'Bot sẽ tự đọc Nhiệm Vụ Tri Ân.'):
+          intent.account?'Đảm bảo máy đang ở sảnh (hoặc màn hình đăng nhập). Bot sẽ tự đăng xuất tài khoản cũ, đăng nhập '+intent.account.name+
+            (intent.manualLimits?.[intent.device]?' và chạy '+intent.manualLimits[intent.device]+' trận.':', quét Nhiệm Vụ Tri Ân và chạy tự động.'):
           intent.manualLimits?.[intent.device]?'Bot sẽ tự tạo tên mới và chạy thử '+intent.manualLimits[intent.device]+' trận, bỏ qua Tri Ân cho lượt này.':
           intent.device?(directLabel.trim()?'Bot sẽ dùng tên bạn chọn và đọc Nhiệm Vụ Tri Ân.':'Bot tự tạo tên riêng cho lượt này và đọc Nhiệm Vụ Tri Ân để chơi số trận còn thiếu.'):
           'Mỗi máy có tên riêng tự sinh. Máy được đặt số trận thủ công sẽ bỏ qua Tri Ân trong lượt này.'}</GlassDialogDescription>

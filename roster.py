@@ -170,6 +170,46 @@ def account_password(key):
         return row[0]
 
 
+def claim_next_excel_account(device, active):
+    """Atomically claim the next unfinished Excel account not active on another device."""
+    with closing(history_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute("""SELECT r.task, r.name, r.games, r.target, a.secret
+                             FROM runs r JOIN excel_accounts a USING(task)
+                             WHERE r.status!='done'
+                             ORDER BY CASE WHEN r.status='Chưa chạy' THEN 0 ELSE 1 END, r.rowid ASC""").fetchall()
+        for task, name, games, target, secret in rows:
+            if task in active:
+                continue
+            db.execute("UPDATE runs SET device=?, status='Đang chạy', updated=? WHERE task=?",
+                       (device, int(time.time()), task))
+            return task, name, games, target, secret
+    return None
+
+
+def reopen_run(key, active):
+    """Reopen a completed Excel account so it can be selected or auto-claimed again."""
+    if not isinstance(key, str) or not key:
+        raise ValueError("Tài khoản không hợp lệ.")
+    if key in active:
+        raise ValueError("Hãy dừng máy trước khi mở lại tài khoản đang chạy.")
+    with closing(history_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""SELECT r.status, r.games, r.target, a.task IS NOT NULL
+                            FROM runs r LEFT JOIN excel_accounts a ON a.task=r.task
+                            WHERE r.task=?""", (key,)).fetchone()
+        if not row or not row[3]:
+            raise ValueError("Không tìm thấy tài khoản Excel.")
+        status, games, target, _ = row
+        if status != "done":
+            raise ValueError("Tài khoản này chưa ở trạng thái hoàn tất.")
+        next_status = "Đã dừng" if games > 0 else "Chưa chạy"
+        next_target = 0 if (target and games >= target) else target
+        db.execute("UPDATE runs SET status=?, target=?, device='', updated=? WHERE task=?",
+                   (next_status, next_target, int(time.time()), key))
+        return next_status
+
+
 def update_run(key, games, status, target=None):
     with closing(history_db()) as db, db:
         db.execute("UPDATE runs SET status=?, games=?, updated=?, target=COALESCE(?,target) WHERE task=?",
