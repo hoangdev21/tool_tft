@@ -807,7 +807,7 @@ class AutoBot:
                 if self._apply_limit_request():
                     continue
                 if played is None:
-                    if stage == "choi" and getattr(self, "_missing_tribute_icon", False):
+                    if stage == "choi":
                         no_tribute_checks += 1
                         if no_tribute_checks >= 2:
                             self.no_tribute = True
