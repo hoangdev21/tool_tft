@@ -36,6 +36,27 @@ class ResumeTests(unittest.TestCase):
         bot.chay_tu_choi()
         return bot
 
+    def test_wait_for_room_once_then_rescan(self):
+        events = []
+        def confirm(bot):
+            events.append("confirm")
+            return 3
+        bot = tool.AutoBot("A",1,config={"confirm_limit":confirm})
+        frames = iter([("choi",(1,1)),("batdau",(2,2)),("loading",None),
+                       ("batdau",(3,3)),("batdau",(4,4))])
+        def screen():
+            frame = next(frames,None)
+            if not frame:
+                tool.STOP_BOT = True
+                return "unknown",None
+            return frame
+        bot._screen = screen
+        bot.sleep_and_check = bot.log = Mock()
+        bot.click = lambda x,y: events.append((x,y))
+        bot.chay_tu_choi()
+        self.assertEqual(events,[(1,1),"confirm",(3,3)])
+        self.assertEqual(bot.gioi_han_tran,3)
+
     def test_independent_clocks_and_restart(self):
         self.run_frames("A", ["game"])
         self.clock.return_value += 120

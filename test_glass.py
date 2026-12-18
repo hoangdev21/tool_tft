@@ -84,7 +84,7 @@ class GlassTests(unittest.TestCase):
           e.dispatchEvent(new Event('input',{bubbles:true}))})()""")
         self.wait(lambda: self.js("document.querySelector('footer').innerText.includes('3 trận')"))
         self.click("header [role=radio]", 2)
-        self.wait(lambda: self.js("!!document.querySelector('textarea')"))
+        self.wait(lambda: self.js("!!document.querySelector('.history')"))
         self.click("header [role=radio]", 0)
         self.scan.assert_not_called()
         self.click(".scanRow button")
@@ -152,54 +152,270 @@ class GlassTests(unittest.TestCase):
         self.b.deliver({"kind":"end","device":"test","status":"Đã dừng"})
         self.assertFalse(self.b.running)
 
-    def test_roster_through_desktop(self):
-        self.b.account_file.write_text("MayXanh\nMayVang\nMayDo", encoding="utf8")
+    def test_direct_run_without_file(self):
+        self.b.devices = self.devices
+        self.b.account_file.write_bytes(b"\xff")
+        with patch.object(tool.AutoBot,"chay_tu_choi",lambda bot: None):
+            self.direct_start(self.devices[0], "Nau#VN")
+            self.wait(lambda: not self.b.running)
+            self.assertEqual(self.b.dispatch({"op":"history"})[0]["status"], "Đã dừng")
+            self.assertEqual(self.b.account_file.read_bytes(),b"\xff")
+
+    def direct_start(self,device,name):
+        config = dict(gioi_han_tran=2, x_thoat=0, y_thoat=0, threshold_normal=.75, threshold_thoat=.65)
+        self.b.dispatch(dict(op="start", device=device, devices=self.devices, config=config,
+                             direct=True, label=name, confirmed=True))
+
+    def test_named_login_saves_done_after_logout(self):
+        self.b.account_file.write_text("OldUser",encoding="utf8")
         self.w.show()
-        self.wait(lambda: self.js("!!document.querySelector('.scanRow button:enabled')"), 40)
-        self.click("header [role=radio]", 2)
-        self.click("#confirm-account")
-        self.click("header [role=radio]", 0)
+        self.wait(lambda: self.js("!!document.querySelector('.scanRow button:enabled')"),40)
         self.click(".scanRow button")
-        self.wait(lambda: self.js("document.querySelectorAll('.device').length===2"))
-        played = []
-        def fake_play(bot):
-            played.append((bot.config["progress_key"],bot.config.get("confirm_account")))
+        release = threading.Event()
+        def play(bot):
             bot.sotran = bot.gioi_han_tran
-            bot.log("Đủ trận")
-        def fake_capture(bot):
-            # A logged-in game screen, confirmed manually in the desktop UI.
-            bot.screen_img = object()
-            return True
-        with patch.object(tool.AutoBot, "chup", fake_capture), \
-                patch("account_flow.account_screen", return_value=(None, None)), \
-                patch.object(tool.AutoBot, "chay_tu_choi", fake_play), \
-                patch.object(gui.Handoff, "logout", return_value=True):
+        def logout(*args,**kwargs):
+            return release.wait(25)
+        with patch.object(tool.AutoBot,"chay_tu_choi",play), patch.object(gui.Handoff,"logout",logout):
             try:
-                self.click(".actions>button:last-child")
-                self.wait(lambda: self.js("document.body.innerText.includes('Chạy theo acc.txt?')"))
+                self.click(".runOne",1)
+                self.wait(lambda: self.js("!!document.querySelector('.directName input')"))
+                self.js("""(()=>{let e=document.querySelector('.directName input');
+                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'Nau#VN');
+                    e.dispatchEvent(new Event('input',{bubbles:true}))})()""")
+                self.snap("named_login")
                 self.click("[role=alertdialog] button",1)
-                self.wait(lambda: len(self.b.gates)==2)
-                self.wait(lambda: self.js("document.querySelectorAll('.assignment button').length===2"))
-                self.assertFalse(played)
-                self.assertEqual(self.js("document.querySelector('.assignment b').innerText"),"MayXanh")
-                self.snap("roster")
-                self.click(".assignment button")
-                self.wait(lambda: self.js("document.querySelector('.assignment b').innerText==='MayDo'"))
-                self.assertEqual(len(played),1)
-                self.click(".assignment button",1)
-                self.wait(lambda: len(self.b.running)==1)
-                self.click(".assignment button")
+                self.wait(lambda: self.js("document.querySelector('.assignment b')?.innerText==='Nau#VN'"))
+                self.click("header [role=radio]",2)
+                self.wait(lambda:self.js("document.querySelector('.historyRow')?.innerText.includes('Nau#VN')"))
+                self.assertNotIn("done",self.js("document.querySelector('.historyRow').innerText"))
+                release.set()
                 self.wait(lambda: not self.b.running)
-                self.assertEqual(len(set(played)),3)
-                self.assertTrue(all(flag for _,flag in played))
-                self.wait(lambda: self.js("document.body.innerText.includes('3/3 tài khoản')"))
+                self.wait(lambda:self.js("document.querySelector('.historyRow')?.innerText.includes('done')"))
+                self.snap("account_history")
+                rows=gui.Bridge(None).dispatch({"op":"history"})
+                self.assertEqual([(r["name"],r["device"],r["games"],r["status"]) for r in rows],
+                                 [("Nau#VN",self.devices[1],20,"done")])
             finally:
+                release.set()
                 self.b.stop()
                 self.wait(lambda: not self.b.running)
 
     def test_account_roundtrip(self):
         self.assertEqual(self.b.dispatch({"op":"save","text":"MayXanh\nMayVang"}),2)
         self.assertEqual(self.b.dispatch({"op":"read"}),"MayXanh\nMayVang")
+
+    def test_confirm_match_limit_before_launch(self):
+        self.w.show()
+        self.wait(lambda: self.js("document.querySelector('.scanRow button')?.disabled===false"),40)
+        self.click(".scanRow button")
+        self.wait(lambda: self.js("document.querySelectorAll('.device').length===2"))
+        self.click(".runOne",1)
+        self.wait(lambda: self.js("!!document.querySelector('.directName input')"))
+        self.assertFalse(self.js("!!document.querySelector('.roomCount input,#match-count')"))
+        self.assertFalse(self.b.running)
+        self.snap("confirm_single_limit")
+        self.click("[role=alertdialog] button",0)
+        self.assertFalse(self.b.running)
+        self.click(".actions>button:last-child")
+        self.wait(lambda: self.js("document.querySelector('[role=alertdialog]')?.innerText.includes('20 trận')"))
+        self.assertFalse(self.js("!!document.querySelector('#match-count')"))
+        received = {}
+        def play(bot):
+            received[bot.port]=bot.gioi_han_tran
+        with patch.object(tool.AutoBot, "chay_tu_choi", play):
+            self.click("[role=alertdialog] button",1)
+            self.wait(lambda: len(received)==2 and not self.b.running)
+        self.assertEqual(received,dict.fromkeys(self.devices,20))
+        self.wait(lambda: self.js("document.querySelector('footer').innerText.includes('20 trận')"))
+
+    def test_individual_limit_logs_out_current_account_without_roster(self):
+        self.b.devices = self.devices
+        def play(bot):
+            bot.sotran = bot.gioi_han_tran
+        with patch.object(tool.AutoBot, "chay_tu_choi", play), \
+                patch.object(gui.Handoff, "logout", autospec=True, return_value=True) as logout:
+            self.start_one(self.devices[1])
+            self.wait(lambda: not self.b.running)
+            logout.assert_called_once()
+            self.assertEqual(logout.call_args.args[0].bot.port, self.devices[1])
+            self.assertEqual(self.b.device_limits, {self.devices[1]: 2})
+
+    def test_changed_limit_does_not_accept_changed_roster(self):
+        self.b.account_file.write_text("MayA",encoding="utf8")
+        original = self.b.dispatch(dict(op="plan",limit=20))
+        self.b.account_file.write_text("MayB",encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "acc.txt"):
+            self.b.dispatch(dict(op="plan",limit=4,previousLimit=20,previousSignature=original["signature"]))
+
+    def test_two_individual_limits_stop_after_one_account(self):
+        self.b.account_file.write_text("MayXanh\nMayVang\nMayDo",encoding="utf8")
+        self.w.show()
+        self.wait(lambda:self.js("document.querySelector('.scanRow button')?.disabled===false"),40)
+        self.click(".scanRow button")
+        first,second=self.devices
+        released={d:threading.Event() for d in self.devices}
+        games,logouts={},[]
+        def play(bot):
+            goal = bot.config["confirm_limit"](bot)
+            if goal is None:
+                return
+            bot.gioi_han_tran = goal
+            games[bot.port]=goal
+            released[bot.port].wait(40)
+            bot.sotran=bot.gioi_han_tran
+            bot.log("Đủ trận")
+        def logout(flow,*args,**kwargs):
+            logouts.append(flow.bot.port)
+            return True
+        def confirm(index,n):
+            self.click(".runOne",index)
+            self.click("[role=alertdialog] button",1)
+            self.wait(lambda:self.js("!!document.querySelector('.roomCount input')"))
+            self.assertEqual(self.js("document.querySelector('.roomCount input').value"),"20")
+            for value in ("", "0", "-1", "1.5", "abc", str(n)):
+                self.js("""(()=>{const el=document.querySelector('.roomCount input');
+                  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,%s);
+                  el.dispatchEvent(new Event('input',{bubbles:true}))})()""" % json.dumps(value))
+                if value!=str(n):
+                    self.wait(lambda:self.js("document.querySelector('.assignment button').disabled"))
+                    self.assertNotIn(self.devices[index], games)
+            self.snap("room_count")
+            self.click(".assignment button")
+            self.wait(lambda:self.devices[index] in games)
+        with patch.object(gui.Handoff,"login",return_value=True), \
+             patch.object(gui.Handoff,"logout",logout),patch.object(tool.AutoBot,"chay_tu_choi",play):
+            try:
+                confirm(0,2)
+                self.assertEqual(self.b.running,{first})
+                self.assertIn("20 trận",self.js("document.querySelector('footer').innerText"))
+                confirm(1,5)
+                self.assertEqual(games,{first:2,second:5})
+                self.assertIn("/ 2 trận",self.js("document.querySelectorAll('.progress')[0].innerText"))
+                self.assertIn("/ 5 trận",self.js("document.querySelectorAll('.progress')[1].innerText"))
+                released[first].set()
+                self.wait(lambda:self.b.running=={second})
+                self.assertEqual(logouts,[first])
+                self.snap("personal_limits")
+                self.click(".runOne",0)
+                self.click("[role=alertdialog] button",1)
+                self.wait(lambda:self.js("document.querySelector('.roomCount input')?.value==='2'"))
+                self.click(".endOne",0)
+                self.wait(lambda:self.b.running=={second})
+                released[second].set()
+                self.wait(lambda:not self.b.running)
+                self.assertEqual(logouts,[first,second])
+                self.assertFalse(self.b.running)
+            finally:
+                self.b.stop()
+                for gate in released.values():
+                    gate.set()
+                self.wait(lambda:not self.b.running)
+
+    def start_one(self, device):
+        config = dict(gioi_han_tran=2, x_thoat=0, y_thoat=0, threshold_normal=.75, threshold_thoat=.65)
+        signature = self.b.dispatch({"op":"plan","limit":2})["signature"]
+        self.b.dispatch(dict(op="start", device=device, devices=self.devices, config=config,
+                             signature=signature, confirmed=True))
+
+    def test_single_roster_assignment_stop_restart_and_logout(self):
+        first, second = self.devices
+        self.b.devices = self.devices
+        self.b.account_file.write_text("A\nB\nC", encoding="utf8")
+        with patch.object(tool.AutoBot,"chup",return_value=False), \
+                patch.object(gui.Handoff,"logout",autospec=True,return_value=True) as logout:
+            try:
+                self.start_one(second)
+                self.assertEqual(self.b.running,{second})
+                self.wait(lambda: second in self.b.gates)
+                self.assertEqual(self.b.roster.current(second)["name"],"A")
+                self.assertIsNone(self.b.roster.current(first))
+                a = self.b.roster.current(second)
+                self.start_one(first)
+                self.wait(lambda: first in self.b.gates)
+                self.assertEqual(self.b.roster.current(first)["name"],"B")
+                gate = self.b.gates[first]
+                with self.assertRaises(ValueError):
+                    self.start_one(first)
+                self.b.dispatch(dict(op="stop",device=second))
+                self.wait(lambda: self.b.running=={first})
+                self.assertFalse(tool.STOP_BOT)
+                self.assertEqual(self.b.gates[first],gate)
+                self.start_one(second)
+                self.wait(lambda: second in self.b.gates)
+                self.assertEqual(self.b.roster.current(second),a)
+                with self.assertRaises(ValueError):
+                    self.b.dispatch(dict(op="logout",device=second))
+                self.b.dispatch(dict(op="logout",device=second,confirmed=True))
+                self.wait(lambda: self.b.running=={first})
+                self.assertEqual(logout.call_count,1)
+                self.assertEqual(logout.call_args.args[0].bot.port,second)
+                self.assertEqual(self.b.roster.current(second),a)
+                self.assertEqual(self.b.gates[first],gate)
+            finally:
+                self.b.stop()
+                self.wait(lambda: not self.b.running)
+
+    def test_per_machine_buttons(self):
+        self.w.show()
+        self.wait(lambda: self.js("!!document.querySelector('.scanRow button:enabled')"),40)
+        self.click(".scanRow button")
+        self.wait(lambda: self.js("document.querySelectorAll('.device').length===2"))
+        first,second=self.devices
+        def play(bot):
+            bot.log("Đang chạy thử")
+            while not tool.should_stop(bot):
+                bot.sleep_and_check(.2)
+        with patch.object(tool.AutoBot,"chay_tu_choi",play), \
+                patch.object(gui.Handoff,"logout",autospec=True,return_value=True) as logout:
+            try:
+                self.click(".runOne",1)
+                self.wait(lambda: self.js("!!document.querySelector('[role=alertdialog]')"))
+                dialog=self.js("document.querySelector('[role=alertdialog]').innerText")
+                self.assertIn(second,dialog)
+                self.assertNotIn(first,dialog)
+                self.assertFalse(self.b.running)
+                self.click("[role=alertdialog] button",1)
+                self.wait(lambda: self.b.running=={second})
+                self.snap("individual")
+                self.click(".runOne",0)
+                self.click("[role=alertdialog] button",1)
+                self.wait(lambda: len(self.b.running)==2)
+                self.click(".endOne",1)
+                self.wait(lambda: self.b.running=={first})
+                self.click(".logoutOne",1)
+                self.click("[role=alertdialog] button",0)
+                logout.assert_not_called()
+                self.click(".logoutOne",1)
+                self.click("[role=alertdialog] button",1)
+                self.wait(lambda: logout.called and self.b.running=={first})
+                self.assertEqual(logout.call_args.args[0].bot.port,second)
+                self.wait(lambda: self.js("document.querySelectorAll('.status')[1].innerText.includes('Đã đăng xuất')"))
+                self.click(".endOne")
+                self.wait(lambda: not self.b.running)
+            finally:
+                self.b.stop()
+                self.wait(lambda: not self.b.running)
+
+    def test_four_device_layout_and_early_log(self):
+        self.w.resize(940,684)
+        self.w.show()
+        # Wait for the bridge to enable Scan, not the always-available Settings button.
+        self.wait(lambda: self.js("document.querySelector('.scanRow button')?.disabled===false"),40)
+        ports = [f"127.0.0.1:{16416+32*i}" for i in range(4)]
+        self.b.deliver(dict(kind="log",device=ports[0],time="12:01:02",text="Đã kết nối ADB"))
+        self.b.deliver(dict(kind="devices",devices=ports))
+        for i,device in enumerate(ports):
+            self.b.deliver(dict(kind="account", device=device, name=f"May{i+1}", number=i+1, total=4,games=i))
+            self.b.deliver(dict(kind="phase",device=device,gate="test",status="Chờ đăng nhập"))
+        self.wait(lambda: self.js("document.querySelectorAll('.deviceActions').length===4"))
+        self.assertIn("Đã kết nối ADB", self.js("document.querySelector('.console').innerText"))
+        self.snap("four")
+        self.assertTrue(self.js("""[...document.querySelectorAll('.device')].every(el=>{
+            const card=el.getBoundingClientRect(), controls=el.querySelector('.deviceActions').getBoundingClientRect()
+            return controls.bottom<=card.bottom && el.querySelector('.logoutOne').getBoundingClientRect().right<=card.right
+                && el.querySelector('.console').clientHeight>=40
+        })"""))
 
     def test_scan_tab_file_never_sends_other_columns_or_overwrites(self):
         source = "\ufeff# note\tprivate\r\nA\tprivate\nB\tprivate\tother\n\nC\tprivate\nD\tprivate"
@@ -243,19 +459,14 @@ class GlassTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.b.dispatch({"op":"save","text":"An hidden"})
 
-    def test_readonly_tab_file_refreshes_in_ui(self):
-        self.b.account_file.write_text("A\tprivate\nB\tprivate",encoding="utf8")
+    def test_accounts_tab_ignores_old_file(self):
+        self.b.account_file.write_bytes(b"\xff")
         self.w.show()
-        self.wait(lambda: self.js("!!document.querySelector('.scanRow button:enabled')"), 40)
-        self.click("header [role=radio]", 2)
-        self.wait(lambda: self.js("document.querySelector('textarea')?.readOnly"))
-        self.assertEqual(self.js("document.querySelector('textarea').value"),"A\nB")
-        self.assertFalse(self.js("document.body.innerText.includes('private')"))
-        self.b.account_file.write_text("A private\nB private\nC  private\nD private",encoding="utf8")
-        self.click(".account .sheetHead button")
-        self.wait(lambda: self.js("document.querySelector('textarea').value.endsWith('D')"))
-        self.assertIn("4 tài khoản",self.js("document.querySelector('.account').innerText"))
-        self.snap("tab_file")
+        self.wait(lambda: self.js("!!document.querySelector('.scanRow button:enabled')"),40)
+        self.click("header [role=radio]",2)
+        self.wait(lambda: self.js("!!document.querySelector('.history')"))
+        self.assertFalse(self.js("!!document.querySelector('textarea')"))
+        self.assertNotIn("acc.txt",self.js("document.body.innerText"))
 
     def test_changed_list_requires_fresh_confirmation(self):
         self.b.devices = self.devices
@@ -270,20 +481,18 @@ class GlassTests(unittest.TestCase):
         self.assertFalse(self.b.running)
         self.assertFalse(self.b.gates)
 
-    def test_pending_name_is_saved_by_save_list(self):
-        self.w.show()
-        self.wait(lambda: self.js("!!document.querySelector('.scanRow button:enabled')"), 40)
-        self.click("header [role=radio]", 2)
-        self.wait(lambda: self.js("!!document.querySelector('.accountFields input')"))
-        self.js("""(()=>{let e=document.querySelector('.accountFields input');
-          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'MayXanh');
-          e.dispatchEvent(new Event('input',{bubbles:true}))})()""")
-        self.wait(lambda: self.b.dirty, 3)
-        self.click(".account .sheetHead button")
-        self.wait(lambda: not self.b.dirty)
-        self.assertEqual(self.b.dispatch({"op":"read"}),"MayXanh")
-        self.assertEqual(self.js("document.querySelector('.accountFields input').value"),"")
-        self.snap("names")
+    def test_distinct_progress_for_named_runs(self):
+        self.b.devices=self.devices
+        keys=[]
+        with patch.object(tool.AutoBot,"chay_tu_choi",lambda bot:keys.append(bot.config["progress_key"])):
+            for name in ("Nau","Tim","Nau"):
+                self.direct_start(self.devices[0],name)
+                self.wait(lambda:not self.b.running)
+        self.assertNotEqual(keys[0],keys[1])
+        self.assertEqual(keys[0],keys[2])
+        self.assertEqual(len(self.b.dispatch({"op":"history"})),2)
+        with self.assertRaises(ValueError):
+            self.direct_start(self.devices[0],"user password")
 
     def test_reject_password_pair_without_overwrite(self):
         self.b.dispatch({"op":"save","text":"MayXanh\nMayVang"})

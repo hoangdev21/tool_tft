@@ -3,10 +3,13 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import threading
+import time
 import unicodedata
 import uuid
 from collections import deque
+from contextlib import closing
 from pathlib import Path
 
 
@@ -66,33 +69,89 @@ def plan(names, limit):
     return {"count": len(names), "signature": signature}
 
 
+def roster_id(names):
+    # Sharing a queue depends on the ordered names, never on a machine's match limit.
+    return plan(names, None)["signature"]
+
+
+def account_label(value):
+    value = unicodedata.normalize("NFC", value.strip())
+    if not value or value.startswith("#") or parse_names(value) != [value]:
+        raise ValueError("Nhập một tên tài khoản viết liền, không kèm mật khẩu.")
+    return value
+
+
+def history_db():
+    root = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "TFTAutoBot"
+    root.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(root / "runs.sqlite3")
+    db.execute("""CREATE TABLE IF NOT EXISTS runs (
+        task TEXT PRIMARY KEY, name TEXT, device TEXT, target INTEGER,
+        games INTEGER, updated INTEGER, status TEXT)""")
+    return db
+
+
+def start_run(name, device):
+    with closing(history_db()) as db, db:
+        row = db.execute("""SELECT task,target FROM runs WHERE name=? AND device=?
+            AND status!='done' ORDER BY updated DESC, rowid DESC LIMIT 1""", (name, device)).fetchone()
+        key = row[0] if row else uuid.uuid4().hex
+        db.execute("""INSERT INTO runs VALUES (?,?,?,?,0,?, 'Đang chạy')
+            ON CONFLICT(task) DO UPDATE SET status='Đang chạy', updated=excluded.updated""",
+            (key, name, device, 0, int(time.time())))
+        return key, row[1] if row else 0
+
+
+def update_run(key, games, status, target=None):
+    with closing(history_db()) as db, db:
+        db.execute("UPDATE runs SET status=?, games=?, updated=?, target=COALESCE(?,target) WHERE task=?",
+                   (status, games, int(time.time()), target, key))
+
+
+def history(active):
+    with closing(history_db()) as db:
+        db.row_factory = sqlite3.Row
+        rows = [dict(row) for row in db.execute("SELECT * FROM runs ORDER BY updated DESC, rowid DESC")]
+    for row in rows:
+        if row.pop("task") not in active and row["status"] in ("Đang chạy", "Đang đăng xuất"):
+            row["status"] = "Đã dừng"
+    return rows
+
+
 class Roster:
     """One claim per device. Retain unfinished assignments when restarting."""
-    def __init__(self, names, limit, devices, root=None):
+    def __init__(self, names, limit, devices, root=None, *, selected=None):
         self.lock = threading.Lock()
         self.names = names
-        self.limit = limit
         self.devices = devices
         if root is None:
             root = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "TFTAutoBot" / "lists"
         root.mkdir(parents=True, exist_ok=True)
-        self.path = root / (plan(names, limit)["signature"] + ".json")
+        self.path = root / (roster_id(names) + ".json")
+        # Import the previous per-limit file once, keeping the old file intact.
+        source = self.path if self.path.exists() else root / (plan(names, limit)["signature"] + ".json")
         self.data = {"cycle": uuid.uuid4().hex, "done": [], "owners": {}, "logout": []}
-        if self.path.exists():
-            saved = json.loads(self.path.read_text(encoding="utf8"))
+        if source.exists():
+            saved = json.loads(source.read_text(encoding="utf8"))
             if len(saved["done"]) < len(names):
                 self.data = saved
         self.owners = self.data["owners"]
         # Keep the same devices on resume. Don't sign out an unrelated device.
         missing = set(self.owners) - set(devices)
-        if missing:
+        if missing and selected is None:
             raise ValueError("Cần kết nối lại máy đang giữ lượt: " + ", ".join(sorted(missing)))
         claimed = set(self.owners.values()) | set(self.data["done"])
         self.pending = deque(i for i in range(len(names)) if i not in claimed)
-        for device in devices:
-            if device not in self.owners and self.pending:
-                self.owners[device] = self.pending.popleft()
-        self._save()
+        self.claim(devices if selected is None else selected)
+
+    def claim(self, devices):
+        """Join an existing run without taking an idle machine's saved turn."""
+        with self.lock:
+            for device in devices:
+                if device not in self.owners and self.pending:
+                    self.owners[device] = self.pending.popleft()
+            self._save()
+            return [d for d in devices if d in self.owners]
 
     def _save(self):
         tmp = self.path.with_suffix(".tmp")
@@ -104,7 +163,8 @@ class Roster:
             if device not in self.owners:
                 return None
             i = self.owners[device]
-            return dict(name=self.names[i], number=i+1, total=len(self.names),
+            return dict(name=self.names[i],
+                        number=i+1, total=len(self.names),
                         completed=len(self.data["done"]), logout=i in self.data["logout"],
                         progress=digest(f"{self.data['cycle']}:{i}"))
 
@@ -115,7 +175,7 @@ class Roster:
                 self.data["logout"].append(i)
                 self._save()
 
-    def finish(self, device):
+    def finish(self, device, *, claim_next=True):
         with self.lock:
             i = self.owners[device]
             if i not in self.data["logout"]:
@@ -123,7 +183,7 @@ class Roster:
             self.data["logout"].remove(i)
             self.data["done"].append(i)
             del self.owners[device]
-            if self.pending:
+            if claim_next and self.pending:
                 self.owners[device] = self.pending.popleft()
             self._save()
             return len(self.data["done"])

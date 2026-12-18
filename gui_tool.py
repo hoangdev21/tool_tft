@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+import uuid
 
 from PySide6.QtCore import QObject, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QColor
@@ -15,10 +16,17 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 import tool
 from account_flow import Handoff
-from roster import Roster, parse_names, plan, scan_accounts
+from roster import Roster, account_label, history, parse_names, plan, start_run, update_run, roster_id, scan_accounts
 
 HERE = Path(__file__).resolve().parent
 ENTRY = HERE / "web" / "dist" / "index.html"
+
+
+class LimitGate(threading.Event):
+    def __init__(self, games):
+        super().__init__()
+        self.games = games
+        self.limit = None
 
 
 class Bridge(QObject):
@@ -29,27 +37,47 @@ class Bridge(QObject):
         super().__init__(parent)
         self.devices = []
         self.running = set()
+        self.cancel = {}
+        self.logout_pending = set()
+        self.logging_out = set()
+        self.session_signature = None
+        self.device_limits = {}
         self.scanning = False
         self.dirty = False
-        self.account_file = HERE / "acc.txt"
+        self.account_file = None  # Only explicit legacy imports use a file.
+        self.active_runs = {}
         self.gates = {}
         self.roster = None
         self.received.connect(self.deliver, Qt.QueuedConnection)
 
     @Slot(object)
     def deliver(self, event):
+        device = event.get("device")
         if event["kind"] == "devices":
             self.scanning = False
             self.devices = list(dict.fromkeys(event["devices"]))
             event["devices"] = self.devices
+            event["personalLimits"] = {d:self.device_limits[d] for d in self.devices if d in self.device_limits}
         elif event["kind"] == "phase":
             wake = event.pop("wake", None)
+            if device in self.cancel and self.cancel[device].is_set():
+                return
             self.gates.pop(event["device"], None)
             if wake is not None:
                 self.gates[event["device"]] = (event["gate"], wake)
         elif event["kind"] == "end":
-            self.gates.pop(event["device"], None)
-            self.running.discard(event["device"])
+            self.gates.pop(device, None)
+            self.running.discard(device)
+            self.active_runs.pop(device, None)
+            self.cancel.pop(device, None)
+            self.logging_out.discard(device)
+            if device in self.logout_pending:
+                self.logout_pending.remove(device)
+                if not tool.STOP_BOT:
+                    self.launch_logout(device)
+                    return
+            if not self.running:
+                tool.PAUSE_BOT = False
         self.update.emit(json.dumps(event, ensure_ascii=False))
 
     def scan(self, adb, ports):
@@ -61,20 +89,55 @@ class Bridge(QObject):
             event = dict(kind="devices", devices=[], error=str(exc))
         self.received.emit(event)
 
+    def confirm_limit(self, bot):
+        gate = LimitGate(bot.sotran)
+        bot.log("Kiểm tra số trận trong TFT, nhập mục tiêu rồi bấm Xác nhận.")
+        self.received.emit(dict(kind="phase", device=bot.port, status="Chờ số trận",
+                                gate=uuid.uuid4().hex, wake=gate, suggested=bot.gioi_han_tran))
+        while not gate.wait(.15):
+            if tool.should_stop(bot):
+                return None
+        if tool.should_stop(bot):
+            return None
+        self.received.emit(dict(kind="limit", device=bot.port, limit=gate.limit))
+        return gate.limit
+
     def worker(self, device, index, config):
+        cancelled = config["stop_event"]
+        individual = config.get("individual", False)
+        roster = self.roster
+        task = config.get("progress_key")
+        bot = None
+        last_count = None
         def log(text):
+            nonlocal last_count
+            if task and bot.sotran != last_count and bot.sotran < bot.gioi_han_tran:
+                update_run(task, bot.sotran, "Đang chạy")
+                last_count = bot.sotran
+                self.received.emit(dict(kind="history"))
             self.received.emit(dict(kind="log", device=device, time=time.strftime("%H:%M:%S"),
                                     text=text.removeprefix(f"[TAB {index} - {device}] "), games=bot.sotran))
         try:
             status = "Đã dừng"
-            if not self.roster:
+            if not roster:
                 bot = tool.AutoBot(device, index, log_callback=log, config=config)
-                if not tool.STOP_BOT:
+                if task:
+                    bot._restore()
+                resume_logout = bool(task and bot.sotran >= bot.gioi_han_tran)
+                if not resume_logout and not tool.should_stop(bot):
                     bot.chay_tu_choi()
-                if bot.sotran >= bot.gioi_han_tran:
-                    status = "done"
-            while self.roster and not tool.STOP_BOT:
-                job = self.roster.current(device)
+                if bot.sotran >= bot.gioi_han_tran and not tool.should_stop(bot):
+                    if not individual:
+                        status = "done"
+                    else:
+                        if task:
+                            update_run(task, bot.sotran, "Đang đăng xuất", bot.gioi_han_tran)
+                            self.received.emit(dict(kind="history"))
+                        if Handoff(bot, self.received.emit).logout(resume_logout) and not tool.should_stop(bot):
+                            bot.log("done · Đã đăng xuất và dừng máy.")
+                            status = "done"
+            while roster and not tool.STOP_BOT and not cancelled.is_set():
+                job = roster.current(device)
                 if not job:
                     status = "done"
                     break
@@ -87,32 +150,72 @@ class Bridge(QObject):
                 bot.log(f"Nhận tài khoản {job['number']}/{job['total']} từ acc.txt.")
                 resume_logout = job["logout"] or bot.sotran >= bot.gioi_han_tran
                 if not resume_logout:
-                    if not flow.login() or tool.STOP_BOT:
+                    if not flow.login() or tool.should_stop(bot):
                         break
                     flow.phase("Đang chạy")
                     bot.chay_tu_choi()
                     if bot.sotran < bot.gioi_han_tran:
                         break
-                self.roster.played(device)
-                if tool.STOP_BOT or not flow.logout(resume_logout) or tool.STOP_BOT:
+                roster.played(device)
+                if tool.should_stop(bot) or not flow.logout(resume_logout) or tool.should_stop(bot):
                     break
-                completed = self.roster.finish(device)
-                bot.log(f"done · Đã đăng xuất. Hoàn tất {completed}/{job['total']} tài khoản.")
+                name = roster.current(device)["name"]
+                completed = roster.finish(device, claim_next=not individual)
+                bot.log(f"done · {name} · Đã đăng xuất. Hoàn tất {completed}/{job['total']} tài khoản.")
                 self.received.emit(dict(kind="completed", device=device, completed=completed,
                                         total=job["total"]))
+                if individual:
+                    status = "done"
+                    break
         except Exception as exc:
             self.received.emit(dict(kind="log", device=device, time=time.strftime("%H:%M:%S"),
                                     text=f"Lỗi: {exc}"))
             status = "Lỗi"
+        if task:
+            try:
+                update_run(task, bot.sotran if bot else 0, status)
+            except Exception as exc:
+                status = "Lỗi lưu tiến độ"
+                self.received.emit(dict(kind="log", device=device, time=time.strftime("%H:%M:%S"),
+                                        text=f"Lỗi lưu tiến độ: {exc}"))
         self.received.emit(dict(kind="end", device=device, status=status))
+
+    def logout_worker(self, device, index, cancel):
+        def log(text):
+            self.received.emit(dict(kind="log", device=device, time=time.strftime("%H:%M:%S"),
+                                    text=text.removeprefix(f"[TAB {index} - {device}] ")))
+        try:
+            bot = tool.AutoBot(device, index, log_callback=log, config={"stop_event": cancel})
+            ok = Handoff(bot, self.received.emit).logout(standalone=True)
+            status = "Đã đăng xuất" if ok else "Chưa xác nhận đăng xuất"
+            if tool.should_stop(bot):
+                status = "Đã dừng"
+            log(status)
+        except Exception as exc:
+            log(f"Lỗi đăng xuất: {exc}")
+            status = "Lỗi"
+        self.received.emit(dict(kind="end", device=device, status=status))
+
+    def launch_logout(self, device):
+        if not self.running:
+            tool.STOP_BOT = tool.PAUSE_BOT = False
+        self.running.add(device)
+        self.logging_out.add(device)
+        self.cancel[device] = threading.Event()
+        self.deliver(dict(kind="device_action", device=device, status="Đang đăng xuất"))
+        threading.Thread(target=self.logout_worker, daemon=True,
+                         args=(device, self.devices.index(device)+1, self.cancel[device])).start()
 
     def stop(self):
         tool.STOP_BOT = True
         tool.PAUSE_BOT = False
+        self.logout_pending.clear()
+        for cancel in self.cancel.values():
+            cancel.set()
         self.gates.clear()
 
     def account_text(self):
-        return scan_accounts(self.account_file)["text"]
+        return scan_accounts(self.account_file)["text"] if self.account_file else ""
 
     @Slot(str, result=str)
     def request(self, raw):
@@ -124,19 +227,31 @@ class Bridge(QObject):
 
     def dispatch(self, data):
         op = data["op"]
+        device = data.get("device")
+        if op in ("start","stop","logout") and "device" in data and device not in self.devices:
+            raise ValueError("Máy không có trong lần quét hiện tại.")
         if op == "ready":
             return {"adb": tool.ADB, "limit": tool.GIOI_HAN_TRAN}
         if op == "copy":
             QApplication.clipboard().setText(data["text"])
             return
+        if self.account_file is None and op in ("read", "save", "dirty", "scan_accounts", "plan"):
+            raise ValueError("Hãy nhập tên trên từng máy.")
         if op == "read":
             return self.account_text()
+        if op == "history":
+            return history(set(self.active_runs.values()))
         if op == "scan_accounts":
             return scan_accounts(self.account_file)
         if op == "plan":
             if self.dirty:
                 raise ValueError("Hãy lưu acc.txt trước khi bắt đầu.")
-            return plan(parse_names(self.account_text()), int(data["limit"]))
+            names = parse_names(self.account_text())
+            if "previousSignature" in data:
+                original = plan(names, int(data["previousLimit"]))
+                if original["signature"] != data["previousSignature"]:
+                    raise ValueError("acc.txt đã thay đổi. Kiểm tra lại trước khi xác nhận số trận.")
+            return plan(names, int(data["limit"]))
         if op == "dirty":
             self.dirty = bool(data["value"])
             return
@@ -156,8 +271,39 @@ class Bridge(QObject):
             gate = self.gates.get(device)
             if not gate or gate[0] != data["gate"] or tool.PAUSE_BOT or tool.STOP_BOT:
                 raise ValueError("Lượt chờ đã thay đổi hoặc đang tạm dừng.")
+            if isinstance(gate[1], LimitGate):
+                value = str(data.get("limit", ""))
+                if not value.isascii() or not value.isdecimal() or len(value)>9 or int(value)<=gate[1].games:
+                    raise ValueError("Mục tiêu phải lớn hơn số trận đã hoàn thành.")
+                limit = int(value)
+                if device in self.active_runs:
+                    update_run(self.active_runs[device], gate[1].games, "Đang chạy", limit)
+                self.device_limits[device] = gate[1].limit = limit
             self.gates.pop(device)
             gate[1].set()
+            return
+        if op == "logout" or (op == "stop" and device):
+            if not device or self.scanning:
+                raise ValueError("Hãy chọn máy đã quét.")
+            if op == "logout":
+                if data.get("confirmed") is not True:
+                    raise ValueError("Cần xác nhận máy đăng xuất.")
+                if device in self.logging_out or device in self.logout_pending:
+                    raise ValueError("Máy đang đăng xuất.")
+                if self.running and (tool.STOP_BOT or tool.PAUSE_BOT):
+                    raise ValueError("Hãy chờ dừng xong hoặc tiếp tục trước khi đăng xuất.")
+                if device not in self.running:
+                    self.launch_logout(device)
+                    return
+                self.logout_pending.add(device)
+            elif device not in self.running:
+                raise ValueError("Máy này đã dừng.")
+            else:
+                self.logout_pending.discard(device)
+            self.gates.pop(device, None)
+            self.cancel[device].set()
+            self.deliver(dict(kind="device_action", device=device,
+                              status="Dừng để đăng xuất" if op=="logout" else "Đang dừng"))
             return
         if op == "stop" and self.running:
             self.stop()
@@ -165,7 +311,7 @@ class Bridge(QObject):
         if op == "pause" and self.running and not tool.STOP_BOT:
             tool.PAUSE_BOT = not tool.PAUSE_BOT
             return tool.PAUSE_BOT
-        if self.running or self.scanning:
+        if self.scanning or (self.running and not (op=="start" and device)):
             raise ValueError("Hãy chờ tác vụ hiện tại hoàn tất.")
         if op == "browse":
             return QFileDialog.getOpenFileName(self.parent(), "Chọn ADB", "", "ADB (adb.exe)")[0]
@@ -180,10 +326,15 @@ class Bridge(QObject):
             threading.Thread(target=self.scan, args=(adb, ports), daemon=True).start()
             return
         if op == "start" and self.devices and data.get("confirmed") is True:
+            if device in self.running or (self.running and (tool.STOP_BOT or tool.PAUSE_BOT)):
+                raise ValueError("Máy đang bận hoặc phiên đang tạm dừng.")
             if self.devices != data["devices"]:
                 raise ValueError("Danh sách máy đã thay đổi. Hãy quét lại.")
             cfg = data["config"]
             try:
+                raw_limit = str(cfg["gioi_han_tran"])
+                if not raw_limit.isascii() or not raw_limit.isdecimal() or len(raw_limit)>9:
+                    raise ValueError
                 config = {k: int(cfg[k]) for k in ("gioi_han_tran", "x_thoat", "y_thoat")}
                 config["confirm_account"] = cfg.get("confirm_account") is True
                 for key in ("threshold_normal", "threshold_thoat"):
@@ -194,21 +345,46 @@ class Bridge(QObject):
                     raise ValueError
             except (TypeError, ValueError, KeyError):
                 raise ValueError("Kiểm tra lại số trận, tọa độ và ngưỡng nhận diện.") from None
-            names = parse_names(self.account_text())
+            direct = self.account_file is None or data.get("direct") is True
+            names = [] if direct else parse_names(self.account_text())
             limit = config["gioi_han_tran"]
-            if self.dirty or data.get("signature") != plan(names, limit)["signature"]:
+            if device and not names and data.get("label"):
+                config["label"] = account_label(data["label"])
+            if not direct and (self.dirty or data.get("signature") != plan(names, limit)["signature"]):
                 raise ValueError("acc.txt đã thay đổi. Kiểm tra danh sách và xác nhận lại.")
-            self.roster = Roster(names, limit, self.devices) if names else None
-            adb = tool.ADB
-            importlib.reload(tool)
-            tool.set_adb_path(adb)
-            assigned = list(self.roster.owners) if self.roster else self.devices
-            self.running = set(assigned)
-            self.deliver(dict(kind="start", devices=self.devices, assigned=assigned, limit=limit,
+            targets = [device] if device else self.devices
+            if self.running - self.logging_out:
+                if self.session_signature != roster_id(names):
+                    raise ValueError("Danh sách tài khoản đã thay đổi. Hãy kết thúc phiên trước.")
+                assigned = self.roster.claim(targets) if self.roster else targets
+            else:
+                self.roster = Roster(names, limit, self.devices,
+                                     selected=targets if device else None) if names else None
+                self.session_signature = roster_id(names)
+                assigned = [d for d in targets if not self.roster or self.roster.current(d)]
+            if not assigned:
+                raise ValueError("Không còn tài khoản chưa giao cho máy này.")
+            if not self.running:
+                tool.STOP_BOT = tool.PAUSE_BOT = False
+            if config.get("label"):
+                key, saved_limit = start_run(config["label"], device)
+                if saved_limit:
+                    config["gioi_han_tran"] = limit = saved_limit
+                config["progress_key"] = key
+                self.active_runs[device] = key
+            if device and direct:
+                config["confirm_limit"] = self.confirm_limit
+            elif device:
+                self.device_limits[device] = limit
+            self.running.update(assigned)
+            self.deliver(dict(kind="start", devices=self.devices, targets=targets, assigned=assigned,
+                              individual=bool(device), limit=limit, label=config.get("label"),
                               total=len(names), completed=len(self.roster.data["done"]) if names else 0))
             for i, d in enumerate(self.devices, 1):
                 if d in assigned:
-                    threading.Thread(target=self.worker, args=(d, i, config), daemon=True).start()
+                    self.cancel[d] = threading.Event()
+                    local = {**config, "stop_event": self.cancel[d], "individual": bool(device)}
+                    threading.Thread(target=self.worker, args=(d, i, local), daemon=True).start()
             return
         raise ValueError("Không thể thực hiện thao tác này.")
 

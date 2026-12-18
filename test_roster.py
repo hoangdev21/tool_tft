@@ -28,6 +28,15 @@ class ListTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_names(text)
 
+    def test_named_run_waits_at_riot_form(self):
+        bot = tool.AutoBot("P", 1, config={"label": "Nau"})
+        bot._screen_size = (960,540)
+        bot.chup = Mock(return_value=True)
+        bot.click = Mock()
+        bot.screen_img = self.frame(heading=(48,111),brand=(49,31))
+        self.assertEqual(bot._screen(), ("login_form",None))
+        bot.click.assert_not_called()
+
     def test_resume_after_stop(self):
         names = ["A","B","C"]
         r = Roster(names, 2, ["P","Q"])
@@ -61,6 +70,16 @@ class ListTests(unittest.TestCase):
             thread.join()
         self.assertCountEqual(jobs,r.names)
         self.assertEqual(len(r.data["done"]), 20)
+
+    def test_new_limit_does_not_reset_roster(self):
+        r = Roster(["A","B","C"],2,["P","Q"],selected=["P"])
+        r.played("P")
+        r.finish("P", claim_next=False)
+        self.assertIsNone(r.current("P"))
+        r = Roster(["A","B","C"],5,["P","Q"],selected=["Q"])
+        self.assertEqual(r.current("Q")["name"],"B")
+        self.assertEqual(r.current("Q")["completed"],1)
+        self.assertIsNone(r.current("P"))
 
     def test_progress_not_shared_on_same_machine(self):
         a=tool.AutoBot("P",1,config={"progress_key":"one"})
@@ -147,6 +166,32 @@ class ListTests(unittest.TestCase):
         bot.sleep_and_check.side_effect=lambda _:setattr(tool,"STOP_BOT",True)
         self.assertFalse(Handoff(bot,Mock()).login())
         bot.click.assert_not_called()
+
+    def test_standalone_logout_needs_real_sign_out_screen(self):
+        bot = tool.AutoBot("P", 1)
+        bot._screen_size = (960,540)
+        bot.screen_img = self.frame(settings_title=(90,61),general=(86,124),logout=(270,182))
+        bot.chup = Mock(return_value=True)
+        bot.click, bot.log, bot.sleep_and_check = Mock(), Mock(), Mock()
+        flow = Handoff(bot, Mock())
+        self.assertFalse(flow.logout(standalone=True))
+        bot.click.assert_called_once_with(364,197)
+        bot.screen_img = self.frame(entry=(332,355))
+        self.assertTrue(flow.logout(standalone=True))
+        bot.click.assert_called_once_with(364,197)
+
+    def test_cancel_one_during_capture_blocks_tap(self):
+        stop = threading.Event()
+        bot = tool.AutoBot("P", 1, config={"stop_event":stop})
+        bot.click, bot.log, bot.sleep_and_check = Mock(), Mock(), Mock()
+        def capture():
+            bot.screen_img = self.frame(settings_title=(90,61),general=(86,124),logout=(270,182))
+            stop.set()
+            return True
+        bot.chup = capture
+        self.assertFalse(Handoff(bot, Mock()).logout(standalone=True))
+        bot.click.assert_not_called()
+        self.assertFalse(tool.should_stop(tool.AutoBot("Q",2)))
 
     def test_early_ack_does_not_skip_riot_form(self):
         bot = Mock(port="P", screen_img=self.frame(heading=(48,111), brand=(49,31)))

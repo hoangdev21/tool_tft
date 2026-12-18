@@ -4,7 +4,7 @@ import {Field,FieldLabel} from '@ui-sdk/react/field'
 import {GlassButton, GlassActionButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassTabs} from '@/components/liquid-glass'
 import {GlassInput} from '@/components/liquid-glass/glass-input'
 import {GlassDialog, GlassDialogContent, GlassDialogTitle, GlassDialogDescription, GlassDialogFooter, GlassDialogClose, createConfirm} from '@/components/liquid-glass/glass-dialog'
-import {Monitor, Sun, Moon, ScanLine, Settings2, UsersRound, Play, Pause, Square, Copy, Maximize2, Minimize2, ChevronRight, ChevronLeft, Terminal, FolderOpen, Target, Plus, RotateCw, Save, Laptop} from 'lucide-react'
+import {Monitor, Sun, Moon, ScanLine, Settings2, UsersRound, Play, Pause, Square, Copy, Maximize2, Minimize2, ChevronRight, ChevronLeft, Terminal, FolderOpen, Target, RotateCw, Laptop, LogOut} from 'lucide-react'
 import '@fontsource-variable/inter'
 import './style.css'
 import lake from './lake.png'
@@ -19,6 +19,7 @@ const accent='bg-[#ffdbad] text-[#282019]'
 const panelButton='bg-[#e7f0f5] text-[#183344] dark:bg-[#334853] dark:text-white'
 const stamp=()=>new Date().toTimeString().slice(0,8)
 const pad=n=>String(n).padStart(2,'0')
+const validLimit=value=>/^[0-9]{1,9}$/.test(value)&&Number(value)>0
 const bridge=new Promise(resolve=>new QWebChannel(window.qt.webChannelTransport, channel=>resolve(channel.objects.bot)))
 async function rpc(op,data={}){
   const api=await bridge
@@ -43,7 +44,7 @@ function TextField({name,title,value,onChange,type='text',...props}){
 function IconAction({title,children,...props}){
   return <GlassButtonGroupItem aria-label={title} title={title} {...props}>{children}</GlassButtonGroupItem>
 }
-function LogPane({device, number, data, focus, toggle, notify, paused, stopping}){
+function LogPane({editCount,device, number, data, focus, toggle, notify, paused, stopping, scanning, start, manage}){
   const log=useRef(null), follow=useRef(true)
   useEffect(()=>{
     if(follow.current)log.current.scrollTop=log.current.scrollHeight
@@ -55,9 +56,14 @@ function LogPane({device, number, data, focus, toggle, notify, paused, stopping}
     }catch(e){notify(e.message)}
   }
   const status=data.active&&stopping?'Đang dừng':data.active&&paused?'Tạm dừng':data.status
-  const tone={'Đang chạy':'active',done:'active','Lỗi':'error','Tạm dừng':'waiting','Chờ đăng nhập':'waiting','Chờ đăng xuất':'waiting'}[status]||''
+  const tone={'Đang chạy':'active',done:'active','Đã đăng xuất':'active','Lỗi':'error','Tạm dừng':'waiting','Chờ đăng nhập':'waiting','Chờ đăng xuất':'waiting','Đang đăng xuất':'waiting','Chưa xác nhận đăng xuất':'waiting'}[status]||''
+  const blocked=scanning||paused||stopping
+  const waiting=data.gate&&data.status==='Chờ số trận'
+  const countOK=validLimit(data.draft)&&Number(data.draft)>data.games
+  const login=data.gate&&data.status==='Chờ đăng nhập'
   async function acknowledge(){
-    try{await rpc('ack',{device,gate:data.gate})}catch(e){notify(e.message)}
+    if(waiting&&!countOK)return
+    try{await rpc('ack',{device,gate:data.gate,limit:waiting?data.draft:undefined})}catch(e){notify(e.message)}
   }
   return <section className="device" aria-label={'Máy '+number}>
     <div className="deviceHead">
@@ -69,13 +75,18 @@ function LogPane({device, number, data, focus, toggle, notify, paused, stopping}
         <IconAction title={focus?'Thu nhỏ':'Phóng to'} onClick={toggle}>{focus?<Minimize2/>:<Maximize2/>}</IconAction>
       </GlassButtonGroup>
     </div>
-    {data.name&&<div className="assignment">
-      <span title={data.name}>{data.number}/{data.total} · <b>{data.name}</b></span>
-      {data.gate&&<GlassButton size="sm" material="tinted" className={accent} disabled={paused||stopping}
-        onClick={acknowledge}>{data.status==='Chờ đăng xuất'?'Đã đăng xuất':'Đúng tài khoản'}</GlassButton>}
+    {(data.name||data.gate)&&<div className="assignment">
+      <span title={data.name}>{data.total?data.number+'/'+data.total+' · ':null}<b>{data.name}</b></span>
+      {waiting&&<label className="roomCount">Số trận
+        <input aria-label={'Số trận Máy '+pad(number)} inputMode="numeric" autoComplete="off"
+          value={data.draft} disabled={blocked} aria-invalid={!countOK} onFocus={e=>e.target.select()}
+          onChange={e=>editCount(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)acknowledge()}}/>
+      </label>}
+      {data.gate&&<GlassButton size="sm" material="tinted" className={accent} disabled={blocked||(waiting&&!countOK)}
+        onClick={acknowledge}>{waiting?'Xác nhận':login?'Đúng tài khoản':'Đã đăng xuất'}</GlassButton>}
     </div>}
-    <div className="progress"><span className={'status '+tone}><i/>{status}</span><span><b>{data.games}</b> / {data.limit} trận</span></div>
-    <div className="rail"><div style={{width:100*data.games/data.limit+'%'}}/></div>
+    <div className="progress"><span className={'status '+(waiting?'waiting':tone)}><i/>{waiting&&!countOK?'Nhập số nguyên lớn hơn '+data.games:status}</span><span>{data.pendingLimit?'Đã chơi '+data.games+' trận':<><b>{data.games}</b> / {data.limit} trận</>}</span></div>
+    <div className="rail"><div style={{width:data.pendingLimit?'0%':100*data.games/data.limit+'%'}}/></div>
     <div className="console" ref={log} role="log" tabIndex={0} onScroll={e=>{
       const el=e.currentTarget; follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<16
     }}>
@@ -84,9 +95,17 @@ function LogPane({device, number, data, focus, toggle, notify, paused, stopping}
         <span className={/^(Đã|done)/.test(line.text)?'success':/^Lỗi/.test(line.text)?'error':/^(Chưa|Chờ|Tạm|Không)/.test(line.text)?'waiting':''}>{line.text}</span>
       </div>)}
     </div>
+    <div className="deviceActions" role="group" aria-label={'Điều khiển Máy '+pad(number)}>
+      <button className="runOne" disabled={blocked||data.active} onClick={()=>start(device)}><Play/>Bắt đầu</button>
+      <button className="endOne" disabled={!data.active||stopping||data.status==='Đang dừng'} onClick={()=>manage('stop',device)}><Square/>Kết thúc</button>
+      <button className="logoutOne" disabled={blocked||['Đang đăng xuất','Dừng để đăng xuất','Đang dừng'].includes(data.status)} onClick={()=>manage('logout',device)}><LogOut/>Đăng xuất</button>
+    </div>
   </section>
 }
 let sequence=0
+function idleMachine(limit){
+  return {games:0,limit,status:'Sẵn sàng',active:false,lines:[]}
+}
 function append(data,text,time=stamp()){
   return {...data,lines:[...data.lines.slice(-1499),{text,time,id:++sequence}]}
 }
@@ -100,21 +119,32 @@ function App(){
   const [notice,setNotice]=useState('Chưa kết nối'),[scanning,setScanning]=useState(false)
   const [focus,setFocus]=useState(null),[offset,setOffset]=useState(0),[size,setSize]=useState(capacity)
   const [ask]=useState(()=>createConfirm()),[ready,setReady]=useState(false)
-  const [accounts,setAccounts]=useState(null),[user,setUser]=useState('')
-  const [fileInfo,setFileInfo]=useState({readonly:false,count:0})
-  const [roster,setRoster]=useState({count:0,completed:0}),[dirty,setDirty]=useState(false)
+  const [intent,setIntent]=useState({op:'start',count:0})
+  const [directLabel,setDirectLabel]=useState('')
+  const labelRef=useRef('')
+  function enterLabel(value){labelRef.current=value;setDirectLabel(value)}
+  const badLabel=directLabel.trim().length>64||/^[#]|[\s|:;,]/.test(directLabel.trim())
+  const [history,setHistory]=useState([])
+  const [historyVersion,setHistoryVersion]=useState(0)
+  useEffect(()=>{
+    if(page!=='accounts')return
+    let active=true
+    rpc('history').then(rows=>{if(active)setHistory(rows)}).catch(e=>setNotice(e.message))
+    return ()=>{active=false}
+  },[page,historyVersion])
   const [paused,setPaused]=useState(false),[stopping,setStopping]=useState(false)
   const [scanError,setScanError]=useState(''),[dirtyScan,setDirtyScan]=useState(false)
   const pending=useRef(null),starting=useRef(false)
-  const limit=Number(cfg.gioi_han_tran),valid=/^[0-9]{1,9}$/.test(cfg.gioi_han_tran)&&limit>0
+  const limit=Number(cfg.gioi_han_tran),valid=validLimit(cfg.gioi_han_tran)
   const active=devices.filter(d=>machines[d]?.active)
   const busy=active.length>0
+  useEffect(()=>{if(!busy){setPaused(false);setStopping(false)}},[busy])
   const locked=busy||scanning
   const count=Math.ceil(devices.length/size),index=Math.min(Math.floor(offset/size),Math.max(0,count-1))
   const shown=focus?[focus]:devices.slice(index*size,(index+1)*size)
   const limitRef=useRef(20)
   if(valid)limitRef.current=limit
-  function modify(device,fn){setMachines(old=>({...old,[device]:fn(old[device])}))}
+  function modify(device,fn){setMachines(old=>({...old,[device]:fn(old[device]??idleMachine(limitRef.current))}))}
   useEffect(()=>{
     const onResize=()=>setSize(capacity()),onKey=e=>{if(e.key==='Escape')setFocus(null)}
     window.addEventListener('resize',onResize);window.addEventListener('keydown',onKey)
@@ -132,7 +162,10 @@ function App(){
       if(e.kind==='devices'){
         setScanning(false);setFocus(null);setOffset(0)
         setDevices(e.devices)
-        setMachines(old=>Object.fromEntries(e.devices.map(d=>[d,old[d]||{games:0,limit:limitRef.current,status:'Sẵn sàng',lines:[]}])))
+        setMachines(old=>Object.fromEntries(e.devices.map(d=>{
+          const personalLimit=e.personalLimits?.[d]
+          return [d,old[d]??{...idleMachine(personalLimit??limitRef.current),personalLimit}]
+        })))
         const error=e.error||(!e.devices.length?'Chưa thấy thiết bị. Hãy kiểm tra ADB rồi quét lại.':'')
         setScanError(error);setDirtyScan(false)
         setNotice(error||'Đã kết nối '+e.devices.length+' máy')
@@ -141,48 +174,49 @@ function App(){
         pending.current=null
       }else if(e.kind==='start'){
         setPaused(false);setStopping(false)
-        setRoster({count:e.total,completed:e.completed})
+        setHistoryVersion(v=>v+1)
         setMachines(old=>Object.fromEntries(e.devices.map(d=>{
+          const current=old[d]??idleMachine(e.limit)
+          if(!e.targets.includes(d))return [d,current]
           const working=e.assigned.includes(d)
-          return [d,append({...old[d],games:0,limit:e.limit,name:null,gate:null,active:working,
+          return [d,append({...current,games:0,limit:e.limit,pendingLimit:e.individual,
+            name:e.label,label:e.label,number:null,total:null,gate:null,active:working,
             status:working?'Đang chạy':'Không có lượt'},working?'Đang kiểm tra tiến độ đã lưu…':'Không còn tài khoản để phân cho máy này.')]
         })))
-        setNotice('Điều khiển tất cả máy')
+        setNotice(e.targets.length===1?'Đã bắt đầu trên '+e.targets[0]:'Điều khiển tất cả máy')
+      }else if(e.kind==='device_action'){
+        modify(e.device,m=>append({...m,active:true,gate:null,status:e.status},e.status))
       }else if(e.kind==='account'){
-        modify(e.device,m=>({...m,name:e.name,number:e.number,total:e.total,games:e.games,status:'Nhận tài khoản',gate:null}))
+        modify(e.device,m=>({...m,name:e.name,label:e.name,number:e.number,total:e.total,games:e.games,status:'Nhận tài khoản',gate:null}))
+      }else if(e.kind==='label'){
+        modify(e.device,m=>({...m,name:e.name,label:e.name,gate:null}))
+      }else if(e.kind==='limit'){
+        modify(e.device,m=>({...m,limit:e.limit,personalLimit:e.limit,pendingLimit:false,status:'Đang chạy',gate:null}))
+        setHistoryVersion(v=>v+1)
       }else if(e.kind==='phase'){
-        modify(e.device,m=>({...m,status:e.status,gate:e.gate}))
-      }else if(e.kind==='completed'){
-        setRoster(r=>({...r,completed:Math.max(r.completed,e.completed)}))
+        modify(e.device,m=>({...m,status:e.status,gate:e.gate,draft:String(e.suggested??m.limit)}))
+      }else if(e.kind==='completed'||e.kind==='history'){
+
+        setHistoryVersion(v=>v+1)
       }else if(e.kind==='log'){
         modify(e.device,m=>append({...m,games:e.games??m.games},e.text,e.time))
       }else if(e.kind==='end'){
-        modify(e.device,m=>({...m,status:e.status,gate:null,active:false}))
+        modify(e.device,m=>({...m,status:e.status,pendingLimit:m.pendingLimit&&e.status!=='done',gate:null,active:false}))
+        setHistoryVersion(v=>v+1)
         setNotice(e.device+' · '+e.status)
       }
     }
     bridge.then(api=>api.update.connect(receive))
     rpc('ready').then(async r=>{
       setCfg(c=>({...c,adb:r.adb,gioi_han_tran:String(r.limit)}));setReady(true)
-      const info=await rpc('plan',{limit:r.limit});setRoster({...info,completed:0})
     }).catch(e=>setNotice(e.message))
   },[])
   function update(key,value){
     setCfg(old=>({...old,[key]:value}))
     if(['adb','ports'].includes(key))setDirtyScan(true)
-    if(key==='gioi_han_tran'&&Number(value)>0)setMachines(old=>Object.fromEntries(Object.entries(old).map(([d,m])=>[d,m.games?m:{...m,limit:Number(value)}])))
+    if(key==='gioi_han_tran'&&validLimit(value))setMachines(old=>Object.fromEntries(Object.entries(old).map(([d,m])=>[d,m.games||m.personalLimit?m:{...m,limit:Number(value)}])))
   }
-  async function navigate(next){
-    if(next==='accounts'&&!dirty&&!user.trim()){
-      try{
-        const {text,count,readonly}=await rpc('scan_accounts')
-        setAccounts(text);setFileInfo({readonly,count})
-        if(!busy)setRoster(r=>r.count===count?r:{count,completed:0})
-        setNotice('Đã quét '+count+' tài khoản trong acc.txt.')
-      }catch(e){setNotice(e.message);return}
-    }
-    setPage(next)
-  }
+  function navigate(next){setPage(next)}
   function scan(){
     if(locked||pending.current||!ready)return
     setScanning(true);setNotice('Đang quét ADB…');setScanError('');setPage('monitor')
@@ -194,16 +228,28 @@ function App(){
     })
   }
   const settingsOK=valid&&['threshold_normal','threshold_thoat'].every(k=>Number(cfg[k])>=.1&&Number(cfg[k])<=1)&&['x_thoat','y_thoat'].every(k=>/^-?\d+$/.test(cfg[k]))
-  async function start(){
-    if(locked||starting.current||!devices.length)return
-    if(dirty||user.trim()){setPage('accounts');setNotice('Lưu acc.txt trước khi chạy.');return}
+  async function start(device){
+    if(scanning||paused||stopping||starting.current||!devices.length||(device?machines[device].active:busy))return
     if(!settingsOK||dirtyScan){setPage('settings');setNotice(dirtyScan?'Hãy quét lại sau khi thay đổi kết nối.':'Kiểm tra lại cấu hình.');return}
     starting.current=true
     try{
-      const info=await rpc('plan',{limit})
-      setRoster({...info,completed:0})
-      if(await ask())await rpc('start',{confirmed:true,config:cfg,devices,signature:info.signature})
-      else setNotice('Đã hủy. Bot chưa chạy.')
+      const initial=device?(machines[device].personalLimit??limit):limit
+      enterLabel('')
+      setIntent({op:'start',device,initial})
+      if(!await ask()){setNotice('Đã hủy yêu cầu bắt đầu.');return}
+      await rpc('start',{confirmed:true,direct:true,config:{...cfg,gioi_han_tran:initial},devices,device,
+        label:device?labelRef.current.trim():undefined})
+    }catch(e){setNotice(e.message)}finally{starting.current=false}
+  }
+  async function manage(op,device){
+    if(starting.current)return
+    starting.current=true
+    try{
+      if(op==='logout'){
+        setIntent({op,device})
+        if(!await ask())return
+      }
+      await rpc(op,{device,confirmed:true})
     }catch(e){setNotice(e.message)}finally{starting.current=false}
   }
   async function control(op){
@@ -214,25 +260,6 @@ function App(){
       for(const d of active)modify(d,m=>m.active?append(m,status):m)
       setNotice(status+' trên '+active.length+' máy')
     }catch(e){setNotice(e.message)}
-  }
-  async function save(text){
-    try{
-      const count=await rpc('save',{text})
-      setAccounts(text);setDirty(false);setRoster({count,completed:0})
-      setNotice('Đã lưu '+count+' tài khoản vào acc.txt.');return true
-    }
-    catch(e){setNotice(e.message);return false}
-  }
-  function editName(value){
-    setUser(value)
-    const changed=dirty||!!value.trim()
-    rpc('dirty',{value:changed})
-  }
-  async function saveNames(){
-    const name=user.trim()
-    if(name.startsWith('#')){setNotice('Tên bắt đầu bằng # sẽ được coi là ghi chú.');return}
-    const text=name?(accounts.trimEnd()?accounts.trimEnd()+'\n':'')+name:accounts
-    if(await save(text))setUser('')
   }
   function input(key,title,props={}){
     return <TextField name={key} title={title} value={cfg[key]} disabled={locked} onChange={v=>update(key,v)} {...props}/>
@@ -264,7 +291,7 @@ function App(){
     </main>}
     {page==='monitor'&&devices.length>0&&<main className="dashboard">
       <div className="tools">
-        <h1>{devices.length} máy <small>{roster.count?'· '+roster.completed+'/'+roster.count+' tài khoản':busy?'· '+active.length+(paused?' tạm dừng':stopping?' đang dừng':' đang chạy'):'đã kết nối'}</small></h1>
+        <h1>{devices.length} máy <small>{busy?'· '+active.length+(paused?' tạm dừng':stopping?' đang dừng':' đang chạy'):'đã kết nối'}</small></h1>
         <div className="actions">
           <GlassButton disabled={locked} icon={<RotateCw/>} iconPosition="start" onClick={()=>scan()?.catch(()=>{})}>{scanning?'Đang quét':'Quét lại'}</GlassButton>
           <GlassButtonGroup aria-label="Điều khiển bot" material="clear">
@@ -272,12 +299,13 @@ function App(){
             <GlassButtonGroupSeparator/>
             <IconAction title="Dừng" disabled={!busy||stopping} onClick={()=>control('stop')}><Square/></IconAction>
           </GlassButtonGroup>
-          <GlassButton material="tinted" className={accent} disabled={locked} icon={<Play/>} iconPosition="start" onClick={start}>Bắt đầu</GlassButton>
+          <GlassButton material="tinted" className={accent} disabled={locked} icon={<Play/>} iconPosition="start" onClick={()=>start()}>Bắt đầu tất cả</GlassButton>
         </div>
       </div>
       <div className={'terminals n'+shown.length}>
         {shown.map(d=><LogPane key={d} device={d} number={devices.indexOf(d)+1} data={machines[d]} focus={focus===d} paused={paused} stopping={stopping}
-          toggle={()=>{setOffset(devices.indexOf(d));setFocus(focus?null:d)}} notify={setNotice}/>)}
+          editCount={draft=>modify(d,m=>({...m,draft}))}
+          toggle={()=>{setOffset(devices.indexOf(d));setFocus(focus?null:d)}} notify={setNotice} scanning={scanning} start={start} manage={manage}/>)}
       </div>
     </main>}
     {page==='settings'&&<main className="formPage">
@@ -285,7 +313,7 @@ function App(){
         <div className="sheetHead"><h1>Cấu hình</h1>
         <GlassButton material="tinted" className={accent} disabled={locked} onClick={()=>scan()?.catch(()=>{})} icon={<ScanLine/>} iconPosition="start">Quét thiết bị</GlassButton></div>
         <div className="fields">
-          {input('gioi_han_tran',roster.count?'Số trận mỗi tài khoản':'Số trận mỗi máy',{inputMode:'numeric'})}
+          {input('gioi_han_tran','Số trận mặc định',{inputMode:'numeric'})}
           {input('ports','Cổng MuMu',{placeholder:'Tự quét hoặc nhập 16416, 16448'})}
           <div className="path">{input('adb','Đường dẫn ADB')}
             <GlassButton material="tinted" className={panelButton} disabled={locked} icon={<FolderOpen/>} iconPosition="start" onClick={async()=>{const p=await rpc('browse');if(p)update('adb',p)}}>Chọn tệp</GlassButton>
@@ -296,25 +324,15 @@ function App(){
         <p className="helper">{locked?'Có thể chỉnh cấu hình khi bot dừng và quét xong.':!settingsOK?'Nhập số trận nguyên dương, ngưỡng từ 0.1 đến 1 và tọa độ nguyên.':dirtyScan?'Đã thay đổi kết nối. Quét lại để cập nhật danh sách máy.':'Thay đổi áp dụng cho lần chạy tiếp theo.'}</p>
       </section>
     </main>}
-    {page==='accounts'&&<main className="formPage"><section className="sheet account">
-      <div className="sheetHead"><h1>Tài khoản · acc.txt</h1>
-        {fileInfo.readonly?
-          <GlassButton material="tinted" className={accent} disabled={locked} icon={<RotateCw/>} iconPosition="start" onClick={()=>navigate('accounts')}>Quét lại</GlassButton>:
-          <GlassButton material="tinted" className={accent} disabled={locked} icon={<Save/>} iconPosition="start" onClick={saveNames}>Lưu danh sách</GlassButton>}
-      </div>
-      <p className="helper">{fileInfo.readonly?
-        fileInfo.count+' tài khoản · Chỉ lấy tên trước dấu cách hoặc Tab đầu tiên. Sửa acc.txt rồi bấm Quét lại. Bạn đăng nhập trực tiếp trong Riot. Máy tự đăng xuất sau khi đủ trận.':
-        'Mỗi dòng một tên viết liền, không ghi mật khẩu. Mỗi máy nhận một tên riêng. Bạn đăng nhập trực tiếp trong Riot. Khi đủ trận, máy đăng xuất rồi nhận tên tiếp theo. Để trống để chạy tài khoản đang mở.'}</p>
-      <label className="confirmAccount">
-        <input type="checkbox" id="confirm-account" disabled={locked} checked={cfg.confirm_account}
-          onChange={e=>update('confirm_account',e.target.checked)}/>
-        Chờ tôi xác nhận đúng tài khoản trên từng máy khi chạy danh sách
-      </label>
-      {!fileInfo.readonly&&<div className="accountFields">
-        <TextField title="Tên hiển thị hoặc nhãn tài khoản" name="username" value={user} disabled={locked} onChange={editName}/>
-        <GlassButton material="tinted" className={panelButton} disabled={locked||!user.trim()} icon={<Plus/>} iconPosition="start" onClick={saveNames}>Thêm</GlassButton>
-      </div>}
-      <textarea aria-label="Danh sách tài khoản" readOnly={locked||fileInfo.readonly} spellCheck={false} value={accounts} onChange={e=>{setAccounts(e.target.value);setDirty(true);rpc('dirty',{value:true})}}/>
+    {page==='accounts'&&<main className="formPage"><section className="sheet history" aria-label="Tài khoản">
+      <div className="sheetHead"><h1>Tài khoản</h1><span>{history.filter(r=>r.status==='done').length} / {history.length} lượt hoàn tất</span></div>
+      {!history.length&&<p className="helper">Bấm Bắt đầu trên từng máy và dán tên tài khoản để theo dõi lượt chạy ở đây.</p>}
+      <ol>{history.map((row,i)=><li key={i} className="historyRow">
+        <div><b title={row.name}>{row.name}</b><span className={'status '+(row.status==='done'?'active':'waiting')}><i/>{row.status}</span></div>
+        <div><span>{row.target?row.games+' / '+row.target+' trận':'Chưa đặt số trận'} · {row.device}</span>
+          <time>{new Date(row.updated*1000).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit',year:'numeric'})}</time>
+        </div>
+      </li>)}</ol>
     </section></main>}
     <footer>
       <div className="notice" role="status"><i className={busy?'live':''}/><span title={notice}>{notice}</span></div>
@@ -323,19 +341,31 @@ function App(){
         {index+1} / {count}
         <GlassButton size="sm" aria-label="Trang sau" disabled={index+1===count} onClick={()=>setOffset((index+1)*size)} icon={<ChevronRight/>}/>
       </div>}
-      <GlassButton material="clear" icon={<Target/>} iconPosition="start" onClick={()=>navigate('settings')}>{valid?limit+(roster.count?' trận / tài khoản':' trận / máy'):'Kiểm tra số trận'}</GlassButton>
+      <GlassButton material="clear" icon={<Target/>} iconPosition="start" onClick={()=>navigate('settings')}>{valid?'Mặc định '+limit+' trận':'Kiểm tra số trận'}</GlassButton>
     </footer>
     <GlassDialog alert controller={ask.controller}>
       <GlassDialogContent dim={0.42}>
-        <GlassDialogTitle>{roster.count?'Chạy theo acc.txt?':'Chạy bot trên '+devices.length+' máy?'}</GlassDialogTitle>
-        <GlassDialogDescription>{roster.count?
-          roster.count+' tài khoản, '+limit+' trận mỗi tài khoản. Bạn đăng nhập Riot.'+
-          (cfg.confirm_account?' Mỗi máy chờ bạn xác nhận đúng tài khoản.':'')+' Bot sẽ đăng xuất sau khi đủ trận.':
-          'acc.txt trống. Mỗi máy chạy tài khoản đang mở với mục tiêu '+limit+' trận.'}</GlassDialogDescription>
-        <div className="min-h-0 overflow-y-auto max-h-32 text-center font-mono text-xs">{devices.map(d=><div key={d}>{d}</div>)}</div>
+        <GlassDialogTitle>{intent.device?
+          (intent.op==='logout'?'Đăng xuất trên Máy ':'Bắt đầu Máy ')+pad(devices.indexOf(intent.device)+1)+'?':
+          'Chạy bot trên '+devices.length+' máy?'}</GlassDialogTitle>
+        <GlassDialogDescription>{intent.op==='logout'?
+          'Bot sẽ dừng trên máy này và đăng xuất tài khoản đang mở. Tiến độ được giữ lại. Hãy về sảnh trước khi đăng xuất.':
+          intent.device?'Dán tên user. Khi thấy nút Bắt đầu trong TFT, bot sẽ chờ bạn kiểm tra và xác nhận số trận.':
+          'Chạy tài khoản đang mở, không lưu tên. Để lưu từng user, hãy bấm Bắt đầu trên từng máy.'}</GlassDialogDescription>
+        {intent.op==='start'&&intent.device&&<div className="matchPrompt">
+          <label className="directName">Tên tài khoản
+            <input autoComplete="off" spellCheck={false} placeholder="Chỉ dán tên user" value={directLabel}
+              onPaste={e=>{e.preventDefault();enterLabel(e.clipboardData.getData('text').trim())}}
+              onChange={e=>enterLabel(e.target.value)}/>
+          </label>
+          {badLabel&&<small role="alert">Chỉ nhập một tên viết liền, tối đa 64 ký tự.</small>}
+        </div>}
+        <div className="min-h-0 overflow-y-auto max-h-32 text-center font-mono text-xs">{(intent.device?[intent.device]:devices).map(d=><div key={d}>{d}</div>)}</div>
         <GlassDialogFooter>
           <GlassDialogClose>Hủy</GlassDialogClose>
-          <GlassDialogClose variant="solid" value="confirm">Bắt đầu</GlassDialogClose>
+          <GlassDialogClose variant="solid" value="confirm" disabled={intent.op==='start'&&!!intent.device&&badLabel}>
+            {intent.op==='logout'?'Đăng xuất':intent.device?'Tiếp tục':'Xác nhận · '+intent.initial+' trận'}
+          </GlassDialogClose>
         </GlassDialogFooter>
       </GlassDialogContent>
     </GlassDialog>

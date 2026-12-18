@@ -15,36 +15,30 @@ Set-Location 'Y:\tool\tool'
 .\.venv\Scripts\python.exe .\gui_tool.py
 ```
 
-4. Kiểm tra thẻ **Tài khoản**, đặt số trận trong **Cấu hình**, rồi **Quét thiết bị**. Chỉ khi bấm **Bắt đầu** và xác nhận thì bot mới thao tác trong game.
+4. Bấm **Quét thiết bị**. Sau khi quét, tool chờ bạn bấm **Bắt đầu** trên từng máy.
 
-## Chạy theo danh sách tài khoản
+## Điều khiển từng máy
 
-Dùng thẻ **Tài khoản** hoặc sửa `acc.txt` nằm cạnh `gui_tool.py`. Mỗi dòng là một tên hiển thị hoặc nhãn riêng. Không nhập mật khẩu, OTP hay mã phiên. Bỏ trống dòng hoặc thêm dấu `#` ở đầu để bỏ qua.
+Dưới nhật ký của mỗi máy có ba nút. Đối chiếu cổng ADB trong hộp xác nhận với máy muốn điều khiển.
 
-Mỗi tên cần viết liền. Nếu tệp có nhiều cột, tool chỉ lấy tên trước **dấu cách** hoặc **Tab** đầu tiên trên mỗi dòng. Tool không hiển thị, nhập hoặc lưu lại các cột còn lại. Danh sách này chỉ xem được trong giao diện để tránh ghi đè tệp. Sau khi sửa tệp bên ngoài, vào **Tài khoản → Quét lại**. Tool cũng quét lại khi bấm **Bắt đầu**. Cột đầu phải có tên riêng cho từng dòng.
+- **Bắt đầu** mở ô nhập tên cho riêng máy đã chọn.
+- **Kết thúc** dừng bot trên máy đó, giữ tài khoản đăng nhập và tiến độ. Nút này không thoát trận hoặc tắt giả lập.
+- **Đăng xuất** dùng được cả khi máy đang chạy lẫn khi đã dừng. Hãy về sảnh, bấm nút rồi xác nhận. Tool dừng riêng máy này, mở Cài đặt và chờ thấy màn hình đăng nhập. Nếu chưa nhận diện được, tool báo **Chưa xác nhận đăng xuất**. Máy không tự nhận lượt khác khi đăng xuất bằng nút này.
 
-Ví dụ với ba tài khoản trên hai máy
+Thanh trên cùng điều khiển cả nhóm. **Bắt đầu tất cả** dùng khi chưa máy nào chạy và áp dụng **Cấu hình → Số trận mặc định** cho cả nhóm. Nút tạm dừng và nút dừng chung áp dụng cho các máy đang hoạt động. Khi tạm dừng chung, bạn vẫn có thể kết thúc từng máy.
 
-```text
-MayXanh
-MayVang
-MayDo
-```
+## Lưu user theo từng máy
 
-1. Chọn **Lưu danh sách**. Đặt **Số trận mỗi tài khoản**. Với danh sách trên, máy 01 nhận MayXanh và máy 02 nhận MayVang. Máy nào xong trước sẽ nhận MayDo. Máy dư sẽ đứng chờ.
-2. Khi gặp màn hình đầu, bot mở **Đăng nhập**. Bạn tự đăng nhập trong Riot trên từng máy. Khi thấy sảnh hoặc phòng chờ sau biểu mẫu Riot, bot tiếp tục. Nếu đã đăng nhập từ trước hoặc đang trong trận, kiểm tra tên trên ô máy rồi bấm **Đúng tài khoản**. Bot không xác minh danh tính Riot từ tên trong tệp.
-3. Khi đủ trận, bot bấm **Chơi lại** để về phòng chờ, mở **Cài đặt → Tổng quát → Đăng xuất**, rồi chờ màn hình đăng nhập. Bot không bấm **Bắt đầu** trận mới trong lúc chuyển tài khoản. Nếu không nhận diện được, bot chuyển sang **Chờ đăng xuất**. Bạn có thể tự đăng xuất rồi bấm **Đã đăng xuất** nếu cần.
-4. Mỗi lần hoàn tất, nhật ký của máy báo **done**. Hết danh sách, các máy dừng. Lần bấm **Bắt đầu** sau đó sẽ chạy một lượt mới.
+1. Bấm **Bắt đầu** dưới nhật ký của máy. Dán tên user vào **Tên tài khoản** rồi bấm **Tiếp tục**. Mỗi máy có mục tiêu riêng. Chỉ dán một tên viết liền, tối đa 64 ký tự. Đăng nhập trực tiếp trong Riot. Tool dùng tên bạn nhập để theo dõi và không đối chiếu danh tính trong game.
+2. Khi bot nhận diện nút **Bắt đầu** trong phòng chờ TFT, máy chuyển sang **Chờ số trận**. Kiểm tra trong game rồi nhập tổng số trận của lượt trên thẻ máy và bấm **Xác nhận**. Ví dụ, nếu đã chơi 2 trận và muốn chạy thêm 3 trận, nhập 5. Bot quét lại màn hình và chỉ hỏi một lần trong lượt chạy. Bấm **Kết thúc** để dừng khi đang chờ.
+3. Mở thẻ **Tài khoản** để xem tên, cổng máy, tiến độ và thời gian cập nhật. Khi đủ trận, bot về phòng chờ, đăng xuất rồi cập nhật **done** và dừng trên máy đó. Nếu bot đang **Chờ đăng xuất**, hãy đăng xuất trong game trước khi bấm **Đã đăng xuất**.
+4. Để chạy user tiếp theo, bấm **Bắt đầu** trên máy đó và dán tên mới. Muốn tiếp tục lượt dở, nhập đúng tên cũ trên cùng cổng ADB. Khi đến phòng chờ, bot gợi ý mục tiêu đã lưu. Một lượt đã **done** luôn được giữ lại khi bắt đầu lượt mới.
 
-Để tránh chạy nhầm nick, bật **Chờ tôi xác nhận đúng tài khoản trên từng máy** ở thẻ **Tài khoản** trước khi chạy danh sách. Mỗi khi nhận tên mới, máy sẽ chờ bạn bấm **Đúng tài khoản**. Tùy chọn này mặc định tắt khi mở lại tool.
-
-Nếu `acc.txt` trống hoặc chỉ có ghi chú, mỗi máy chạy tài khoản đang mở, dừng khi đủ trận và giữ nguyên đăng nhập. Tệp cũ `accounts.txt` không được dùng. Nếu tệp sai định dạng hoặc trùng tên, sửa trực tiếp `acc.txt` theo dòng báo lỗi rồi mở lại thẻ **Tài khoản**.
+Lịch sử lưu cục bộ ở `%LOCALAPPDATA%\TFTAutoBot\runs.sqlite3`. Tool không cần đọc hoặc ghi `acc.txt`. Không nhập mật khẩu hoặc OTP vào tool. Nếu để trống tên hoặc dùng **Bắt đầu tất cả**, tool không ghi lịch sử theo user. Chạy cả nhóm giữ đăng nhập khi đủ trận.
 
 ## Tiếp tục sau khi dừng
 
-Mở lại tool, giữ nguyên cổng ADB và mục tiêu số trận, quét thiết bị rồi xác nhận **Bắt đầu**. Bot lưu tiến độ trong `%LOCALAPPDATA%\TFTAutoBot`. Thời gian dừng và tạm dừng vẫn tính vào 7 phút 30 giây vì trận đấu vẫn diễn ra.
-
-Khi chạy danh sách, giữ nguyên tên và thứ tự trong `acc.txt`. Mỗi lượt có bộ đếm riêng. Bot giữ máy được giao và bỏ qua tài khoản đã xong trong lượt đó. Nếu dừng đúng lúc chờ đăng xuất, bot đợi bạn đăng xuất hoặc nhận diện màn hình đăng nhập để tránh đăng xuất nhầm. Đổi thứ tự, thêm bớt tài khoản hoặc đổi số trận sẽ dùng một bộ tiến độ khác.
+Thời gian dừng và tạm dừng vẫn tính vào 7 phút 30 giây vì trận đấu vẫn diễn ra.
 
 Nếu chưa có mốc lưu, bot tính từ lúc đầu tiên nhận ra đang trong trận. Mốc này hết hạn sau một giờ và được xóa khi nhận diện kết quả hoặc sảnh mới. Nếu đổi trận trong lúc bot tắt mà không qua màn hình sảnh khi bật lại, bot có thể nhầm với trận cũ. Khi chạy không có danh sách, số trận đã hoàn thành được giữ tối đa 24 giờ từ lần lưu gần nhất nếu chưa đủ mục tiêu.
 

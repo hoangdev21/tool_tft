@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 import pytesseract
 from pytesseract import Output
-from screen_markers import loading_screen, reconnect_target
+from screen_markers import account_screen, loading_screen, reconnect_target
 
 # Đường dẫn Tesseract
 pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
@@ -66,8 +66,15 @@ STOP_BOT = False
 PAUSE_BOT = False
 GIOI_HAN_TRAN = 20
 
+
+def should_stop(bot):
+    event = getattr(bot, "stop_event", None)
+    return STOP_BOT or (isinstance(event, threading.Event) and event.is_set())
+
+
 class AutoBot:
     def __init__(self, port, tab_index, log_callback=None, config=None):
+        self.stop_event = (config or {}).get('stop_event')
         self.port = port
         self.sotran = 0
         self.tab_index = tab_index
@@ -304,13 +311,13 @@ class AutoBot:
     def tim_hoac_click(self, ten_anh_mau, base_x, base_y, threshold=None, retries=5, wait_between=1.0):
         """Tìm ảnh để click; nếu quá số lần thử vẫn mờ/không khớp thì click theo tọa độ dự phòng."""
         for _ in range(retries):
-            if STOP_BOT:
+            if should_stop(self):
                 return False
             if self.tim_va_click_anh(ten_anh_mau, threshold=threshold):
                 return True
             self.sleep_and_check(wait_between)
 
-        if STOP_BOT:
+        if should_stop(self):
             return False
         tx, ty = self._scale_xy(base_x, base_y)
         self.log(f"Không nhận diện được '{ten_anh_mau}' sau {retries} lần, click tọa độ dự phòng: ({tx}, {ty})")
@@ -345,32 +352,31 @@ class AutoBot:
         return False
 
     def sleep_and_check(self, seconds):
-        global STOP_BOT, PAUSE_BOT
         # Chia nhỏ thời gian ngủ ra để check liên tục (cứ mỗi 0.5s)
         steps = int(seconds / 0.5)
         for _ in range(steps):
-            if STOP_BOT: return
-            while PAUSE_BOT and not STOP_BOT:
+            if should_stop(self): return
+            while PAUSE_BOT and not should_stop(self):
                 time.sleep(1)
             time.sleep(0.5)
         
         # Ngủ bù phần dư còn lại
         remain = seconds - (steps * 0.5)
         if remain > 0:
-            if STOP_BOT: return
-            while PAUSE_BOT and not STOP_BOT:
+            if should_stop(self): return
+            while PAUSE_BOT and not should_stop(self):
                 time.sleep(1)
             time.sleep(remain)
 
     def click(self, x, y, duration=150):
-        if STOP_BOT:
+        if should_stop(self):
             return
         # Click dạng vuốt tại chỗ giúp an toàn và ít bị miss thao tác hơn
         run_adb(["-s", self.port, "shell", "input", "swipe", str(x), str(y), str(x), str(y), str(duration)])
         self.sleep_and_check(0.2)
 
     def vuot(self, start_x, start_y, end_x, end_y, duration=500):
-        if STOP_BOT:
+        if should_stop(self):
             return
         # Vuốt/kéo từ tọa độ (start_x, start_y) sang (end_x, end_y) trong thời gian duration (ms)
         self.log(f"Thực hiện vuốt: ({start_x}, {start_y}) -> ({end_x}, {end_y}) trong {duration}ms")
@@ -429,6 +435,12 @@ class AutoBot:
         w, h = self._screen_size
         if w <= h:
             return "unknown", None
+        if self.config.get("label"):
+            screen, pos = account_screen(self.screen_img)
+            if screen == "form":
+                return "login_form", None
+            if screen == "entry":
+                return "login_entry", pos
         if loading_screen(self.screen_img):
             return "loading", None
         reconnect = reconnect_target(self.screen_img)
@@ -514,7 +526,7 @@ class AutoBot:
             note = "Mở Cài đặt"
         else:
             return 2
-        if STOP_BOT or PAUSE_BOT:
+        if should_stop(self) or PAUSE_BOT:
             return .2
         self.log(note)
         self.click(*pos)
@@ -528,8 +540,14 @@ class AutoBot:
         if self.sotran >= self.gioi_han_tran:
             return
         self.last_bucket = None
-        self.log(f"Đang nhận diện màn hình. Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận.")
+        confirm_limit = self.config.get("confirm_limit")
+        if confirm_limit:
+            self.log("Đang tìm phòng chờ. Bot sẽ chờ xác nhận trước khi bấm BẮT ĐẦU.")
+        else:
+            self.log(f"Đang nhận diện màn hình. Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận.")
         names = {"unknown": "Chưa rõ màn hình hoặc đang tải. Chờ và quét lại.",
+                 "login_form": "Chờ bạn đăng nhập trực tiếp trong Riot.",
+                 "login_entry": "Mở màn hình đăng nhập.",
                  "loading": "TFT đang tải. Chờ tải xong.",
                  "reconnect": "Mất kết nối • KẾT NỐI LẠI trận đang dở",
                  "choi": "Sảnh • CHƠI", "dauthuong": "Chọn ĐẤU THƯỜNG",
@@ -539,18 +557,28 @@ class AutoBot:
                  "result": "Kết quả • CHƠI LẠI"}
         previous = None
         last_click = {}
-        while not STOP_BOT:
+        while not should_stop(self):
             if PAUSE_BOT:
                 self.sleep_and_check(.2)
                 continue
             stage, pos = self._screen()
-            if STOP_BOT or PAUSE_BOT:
+            if should_stop(self) or PAUSE_BOT:
                 continue
             if stage != previous:
                 self.log(names[stage])
                 previous = stage
-            if stage in ("unknown", "locked", "loading"):
+            if stage in ("unknown", "locked", "loading", "login_form"):
                 self.sleep_and_check(.8)
+                continue
+            if stage == "batdau" and confirm_limit:
+                selected = confirm_limit(self)
+                if not selected or should_stop(self):
+                    return
+                confirm_limit = None
+                self.gioi_han_tran = selected
+                self._save()
+                self.log(f"Đã xác nhận {selected} trận. Đã hoàn thành {self.sotran} trận.")
+                # The player may have navigated elsewhere while checking the account.
                 continue
             if stage == "game":
                 self.sleep_and_check(self._play_step(pos))
@@ -564,7 +592,7 @@ class AutoBot:
                     self._save()
                     text = f"Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận."
                     if self.sotran >= self.gioi_han_tran:
-                        if self.config.get("progress_key"):
+                        if self.config.get("progress_key") or self.config.get("individual"):
                             self.log(text + " Chuẩn bị đăng xuất.")
                         else:
                             self.log("done - " + text + " Dừng bot trên máy này.")
@@ -582,7 +610,7 @@ class AutoBot:
 
             now = time.monotonic()
             cooldown = 15 if stage == "reconnect" else 3
-            if now - last_click.get(stage, -math.inf) >= cooldown and not STOP_BOT and not PAUSE_BOT:
+            if now - last_click.get(stage, -math.inf) >= cooldown and not should_stop(self) and not PAUSE_BOT:
                 self.click(*pos)
                 last_click[stage] = now
                 if stage == "confirm":
