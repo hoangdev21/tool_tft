@@ -156,12 +156,12 @@ textarea{width:100%;resize:none;background:var(--line);min-height:105px}
 .historyFilters button[aria-pressed=true]::after{content:"";position:absolute;inset:auto 0 0;height:3px;background:var(--state,var(--ink));border-radius:3px}
 .historyFilters button span{color:var(--state,var(--ink));background:color-mix(in srgb,var(--state,var(--ink)) 12%,transparent);padding:1px 6px;border-radius:6px;font-size:12px;font-weight:700}
 .history .state1{--state:#7ccaff}.history .state2{--state:var(--good)}.history .state3,.history .state6{--state:var(--muted)}
-.history .state4{--state:var(--danger)}.history .state5{--state:var(--warn)}
+.history .state4{--state:var(--danger)}.history .state5,.history .state7{--state:var(--warn)}
 [data-theme=light] .history .state1{--state:#135d99}
 .historyList{overflow:auto;min-height:0;scrollbar-gutter:stable}
 .history table{width:100%;table-layout:fixed;border-spacing:0;border-collapse:separate;font-size:13px;text-align:left}
 .history .indexCol{width:6%}.history .passCol{width:18%}.history .gameCol{width:12%}.history .stateCol{width:15%}
-.history .timeCol{width:11%}.history .actionCol{width:166px}
+.history .timeCol{width:11%}.history .actionCol{width:225px}
 .history th,.history td{padding:10px;overflow-wrap:anywhere}
 .history th{position:sticky;top:0;z-index:1;background:var(--table);color:var(--muted);font-size:12px;font-weight:600;text-align:left}
 .history tr>:first-child{text-align:center;padding-inline:2px}
@@ -178,6 +178,7 @@ textarea{width:100%;resize:none;background:var(--line);min-height:105px}
 .passwordCell code{white-space:pre-wrap;user-select:text;min-width:0}
 .passwordCell button,.accountActions button{min-width:29px;min-height:29px;padding:0 6px;border-radius:8px;color:var(--muted)}
 .accountActions{justify-content:flex-end;gap:5px}
+.accountActions button{white-space:nowrap}
 .accountActions button:not(.danger){color:var(--ink);font-size:12px}
 .accountActions button.danger{border-color:transparent;background:transparent}
 .runGames strong{color:var(--ink);font-size:15px;font-weight:650}

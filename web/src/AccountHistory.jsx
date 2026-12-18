@@ -2,10 +2,10 @@ import React, {useEffect, useRef, useState} from 'react'
 import {Search, CheckCircle2, CircleStop, Activity, AlertCircle, LogOut, UsersRound, Pause, Play,
   Eye, EyeOff, FileUp, Download, Trash2, MonitorPlay, RefreshCw, Clock, ChevronLeft, ChevronRight} from 'lucide-react'
 
-const groups = ['Tất cả', 'Đang chạy', 'Hoàn tất', 'Đã dừng', 'Lỗi', 'Tạm dừng', 'Chưa chạy']
-const icons = [null, Activity, CheckCircle2, CircleStop, AlertCircle, Pause, Clock]
+const groups = ['Tất cả', 'Đang chạy', 'Hoàn tất', 'Đã dừng', 'Lỗi', 'Tạm dừng', 'Chưa chạy', 'Chưa có Tri Ân']
+const icons = [null, Activity, CheckCircle2, CircleStop, AlertCircle, Pause, Clock, AlertCircle]
 const hues = [187, 38, 267, 146, 333, 211, 77, 12]
-const groupOf = s => s === 'Chưa chạy' ? 6 : s === 'Tạm dừng' ? 5 : s === 'done' ? 2 : s === 'Đã dừng' ? 3 : s.startsWith('Lỗi') ? 4 : 1
+const groupOf = s => s === 'Chưa chạy' ? 6 : s === 'Tạm dừng' ? 5 : s === 'done' ? 2 : s === 'Chưa có Tri Ân' ? 7 : s === 'Đã dừng' ? 3 : s.startsWith('Lỗi') ? 4 : 1
 const clock = new Intl.DateTimeFormat('vi-VN', {hour:'2-digit', minute:'2-digit'})
 const date = new Intl.DateTimeFormat('vi-VN', {day:'2-digit',month:'2-digit',year:'numeric'})
 
@@ -101,7 +101,7 @@ export default function AccountHistory({rows,machines,devices,paused,stopping,sc
           <Trash2/>Xóa tất cả</button>
       </div>
       <div className="historyFilters" role="group" aria-label="Lọc lượt chạy">
-        {[0,6,1,5,2,3,4].map(i=>
+        {[0,6,1,5,2,7,3,4].map(i=>
           <button key={i} className={'state'+i} aria-pressed={filter===i} onClick={()=>{setFilter(i);setPage(0)}}>
             {groups[i]}<span>{counts[i]}</span>
           </button>)}
@@ -134,10 +134,10 @@ export default function AccountHistory({rows,machines,devices,paused,stopping,sc
               <td><div className="accountActions">
                 {row.active&&devTag&&<button disabled title={'Đang chạy trên '+devTag}>
                   <MonitorPlay/><span>{devTag}</span></button>}
-                {!!row.imported&&!row.active&&group!==2&&<button disabled={scanning||paused||stopping}
+                {!!row.imported&&!row.active&&group!==2&&group!==7&&<button disabled={scanning||paused||stopping}
                   title="Chọn máy" aria-label={'Chọn máy cho '+row.name} onClick={()=>setModal({kind:'assign',row})}>
                   <MonitorPlay/><span>Chọn máy</span></button>}
-                {!!row.imported&&!row.active&&group===2&&<button disabled={excelBusy}
+                {!!row.imported&&!row.active&&(group===2||group===7)&&<button disabled={excelBusy}
                   title="Chuyển lại thành chưa xong để chạy tiếp" aria-label={'Mở lại '+row.name}
                   onClick={async()=>{
                     try{await rpc('reopen_account',{key:row.key});notify('Đã mở lại tài khoản '+row.name+'.')}

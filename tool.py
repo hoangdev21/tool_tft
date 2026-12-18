@@ -641,7 +641,9 @@ class AutoBot:
             icon = tribute.icon_position(self.screen_img)
         if should_stop(self) or is_paused(self):
             return None
+        self._missing_tribute_icon = False
         if not icon:
+            self._missing_tribute_icon = True
             self.log("Chưa thấy biểu tượng Nhiệm Vụ Tri Ân phía trên nút CHƠI.")
             return None
         self.log(f"Mở Nhiệm Vụ Tri Ân tại {icon} để kiểm tra dòng 20 trận.")
@@ -727,6 +729,8 @@ class AutoBot:
         if self.sotran >= self.gioi_han_tran:
             return
         self.last_bucket = None
+        self.no_tribute = False
+        no_tribute_checks = 0
         on_tribute = self.config.get("on_tribute")
         manual = self.config.get("manual_limit")
         self.checking_tribute = not manual and bool(on_tribute or self.config.get("auto_tribute"))
@@ -803,9 +807,18 @@ class AutoBot:
                 if self._apply_limit_request():
                     continue
                 if played is None:
+                    if stage == "choi" and getattr(self, "_missing_tribute_icon", False):
+                        no_tribute_checks += 1
+                        if no_tribute_checks >= 2:
+                            self.no_tribute = True
+                            self.log("Không có mục Nhiệm Vụ Tri Ân. Chuyển sang đăng xuất và đổi tài khoản.")
+                            return
+                    else:
+                        no_tribute_checks = 0
                     self.log("Chưa xác nhận được nhiệm vụ. Tự kiểm tra lại sau 3 giây.")
                     self.sleep_and_check(3)
                     continue
+                no_tribute_checks = 0
                 remaining = 20 - played
                 if not self.config.get("progress_key"):
                     self.sotran = 0

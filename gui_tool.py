@@ -158,22 +158,26 @@ class Bridge(QObject):
                 resume_logout = bool(task and bot.sotran >= bot.gioi_han_tran)
                 if not resume_logout and not tool.should_stop(bot):
                     bot.chay_tu_choi()
-                if bot.sotran < bot.gioi_han_tran or tool.should_stop(bot):
+                if tool.should_stop(bot):
                     break
-                completed_excel = bool(local_cfg.get("excel_account"))
+                no_tribute = getattr(bot, "no_tribute", False)
+                if not no_tribute and bot.sotran < bot.gioi_han_tran:
+                    break
+                finished_status = "Chưa có Tri Ân" if no_tribute else "done"
+                completed_excel = no_tribute or bool(local_cfg.get("excel_account"))
                 if task:
-                    update_run(task, bot.sotran, "done" if completed_excel else "Đang đăng xuất",
+                    update_run(task, bot.sotran, finished_status if completed_excel else "Đang đăng xuất",
                                bot.gioi_han_tran)
                     self.received.emit(dict(kind="history"))
                 if not Handoff(bot, self.received.emit).logout(resume_logout) or tool.should_stop(bot):
                     break
                 if task:
-                    update_run(task, bot.sotran, "done", bot.gioi_han_tran)
+                    update_run(task, bot.sotran, finished_status, bot.gioi_han_tran)
                     self.received.emit(dict(kind="history"))
                 nxt = self.claim_next_excel(device) if local_cfg.get("auto_excel_chain") else None
                 if not nxt:
-                    bot.log("done · Đã đăng xuất và dừng máy.")
-                    status = "done"
+                    bot.log("Chưa có Tri Ân · Đã đăng xuất và dừng máy." if no_tribute else "done · Đã đăng xuất và dừng máy.")
+                    status = finished_status
                     break
                 next_key, next_name, next_games, next_target, next_secret = nxt
                 task = next_key
@@ -229,8 +233,8 @@ class Bridge(QObject):
             status = "Lỗi"
         if task:
             try:
-                update_run(task, bot.sotran if bot else config.get("saved_games", 0),
-                           "done" if completed_excel else status)
+                final_status = "Chưa có Tri Ân" if (bot and getattr(bot, "no_tribute", False)) else ("done" if completed_excel else status)
+                update_run(task, bot.sotran if bot else config.get("saved_games", 0), final_status)
             except Exception as exc:
                 status = "Lỗi lưu tiến độ"
                 self.received.emit(dict(kind="log", device=device, time=time.strftime("%H:%M:%S"),
@@ -306,7 +310,7 @@ class Bridge(QObject):
                 raise ValueError("Danh sách đã thay đổi. Hãy xuất lại.")
             rows = [current[k] for k in keys]
             group = data["group"]
-            states = {"Chưa chạy": 6, "Tạm dừng": 5, "Đã dừng": 3, "done": 2}
+            states = {"Chưa chạy": 6, "Tạm dừng": 5, "Đã dừng": 3, "done": 2, "Chưa có Tri Ân": 7}
             for row in rows:
                 pause = self.pauses.get(row["device"])
                 if row["active"] and row["status"] == "Đang chạy" and (tool.PAUSE_BOT or (pause and pause.is_set())):
@@ -315,7 +319,7 @@ class Bridge(QObject):
                 actual = 4 if status.startswith("Lỗi") else states.get(status, 1)
                 if group and group != actual:
                     raise ValueError("Trạng thái tài khoản vừa thay đổi. Hãy xuất lại theo bộ lọc mới.")
-            names = ("tat-ca", "dang-chay", "hoan-tat", "da-dung", "loi", "tam-dung", "chua-chay")
+            names = ("tat-ca", "dang-chay", "hoan-tat", "da-dung", "loi", "tam-dung", "chua-chay", "chua-co-tri-an")
             filename = "tai-khoan-" + names[group] + time.strftime("-%Y%m%d-%H%M%S.xlsx")
             path, _ = QFileDialog.getSaveFileName(self.parent(), "Xuất tài khoản", filename, "Excel (*.xlsx)")
             if path and not path.lower().endswith(".xlsx"):
