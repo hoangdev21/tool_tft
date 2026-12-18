@@ -88,7 +88,7 @@ class TributeTests(unittest.TestCase):
             received.assert_called_once_with(bot)
             self.assertEqual(bot.gioi_han_tran, prior + 11)
             self.assertEqual([c.args for c in bot.click.call_args_list],
-                             [(1400,567), (146,49), (3,3)])
+                             [(1400,560), (146,49), (3,3)])
 
     def test_completed_returns_without_playing(self):
         bot, fallback, received = self.run_bot(20)
@@ -100,7 +100,7 @@ class TributeTests(unittest.TestCase):
         bot, fallback, received = self.run_bot(9, miss=True)
         fallback.assert_not_called()
         received.assert_not_called()
-        self.assertEqual([c.args for c in bot.click.call_args_list], [(1400,567)]*3)
+        self.assertEqual([c.args for c in bot.click.call_args_list], [(1400,560)]*3)
 
     def test_no_lobby_after_back(self):
         bot, fallback, received = self.run_bot(9, no_return=True)
@@ -148,7 +148,7 @@ class TributeTests(unittest.TestCase):
             path.return_value.read_text.side_effect = FileNotFoundError
             bot.chay_tu_choi()
         self.assertEqual([c.args for c in bot.click.call_args_list[:4]],
-                         [(840,340), (86,30), play, start])
+                         [(840,337), (86,30), play, start])
         self.assertEqual((bot.sotran, bot.gioi_han_tran), (11, 11))
         self.assertIsNone(next(frames, None))
         received.assert_called_once_with(bot)

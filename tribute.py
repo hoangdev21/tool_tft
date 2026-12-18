@@ -8,14 +8,51 @@ import pytesseract
 
 
 def icon_position(frame):
+    """Find the bright smiling face inside its purple rim above the Play button."""
     h, w = frame.shape[:2]
-    # The smiling purple icon sits immediately above the right end of CHƠI.
-    roi = cv2.resize(frame, (1600, 900))[480:620, 1290:1480]
+    left, top = int(.73*w), int(.43*h)
+    roi = frame[top:int(.77*h), left:int(.98*w)]
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-    purple = cv2.inRange(hsv, (125, 65, 115), (169, 255, 255))
-    face = cv2.inRange(hsv, (0, 15, 205), (34, 150, 255))
-    if purple.mean() > 35 and face.mean() > 7:
-        return round(.875*w), round(.63*h)
+    purple = cv2.inRange(hsv, (121, 55, 100), (168, 255, 255))
+    # The cheeks fade from peach to pink across the hue wrap at red.
+    face = (cv2.inRange(hsv, (0, 12, 191), (35, 153, 255)) |
+            cv2.inRange(hsv, (160, 12, 191), (179, 153, 255)))
+    k = max(3, round(.009*h) | 1)
+    face = cv2.morphologyEx(face, cv2.MORPH_CLOSE, np.ones((k,k), np.uint8))
+    _, _, boxes, _ = cv2.connectedComponentsWithStats(face)
+    candidates = []
+    for x, y, width, height, area in boxes[1:]:
+        if not (.052*h <= width <= .145*h and .038*h <= height <= .14*h):
+            continue
+        if area < .0021*h*h or not .75 <= width/height <= 2.1:
+            continue
+        cx, cy = x + width//2, y + height//2
+        radius = round(.080*h)
+        if cx < radius or cy < radius or cx+radius > roi.shape[1]:
+            continue
+        # Both sides and the band above the face must belong to the same rim.
+        border = purple[cy-radius:cy+radius//2, cx-radius:cx+radius]
+        side = max(1, radius//3)
+        score = min(border[:, :side].mean(), border[:, -side:].mean(), border[:side].mean())
+        if score > 23:
+            candidates.append((score, int(left+cx), int(top+cy)))
+    if candidates:
+        return max(candidates)[1:]
+
+
+def play_position(frame):
+    """Localize the cyan button under a confirmed mission shortcut."""
+    h, w = frame.shape[:2]
+    left, top = int(.58*w), int(.74*h)
+    hsv = cv2.cvtColor(frame[top:, left:], cv2.COLOR_BGR2HSV)
+    blue = cv2.inRange(hsv, (84, 95, 102), (118, 255, 255))
+    _, _, boxes, _ = cv2.connectedComponentsWithStats(blue)
+    for x, y, width, height, area in boxes[1:]:
+        if not (.18*w < width < .34*w and .075*h < height < .20*h and area > .42*width*height):
+            continue
+        label = hsv[y+height//4:y+3*height//4, x+width//3:x+3*width//4]
+        if cv2.inRange(label, (0, 0, 177), (179, 85, 255)).mean() > 9:
+            return int(left+x+width//2), int(top+y+height//2)
 
 
 def back_position(frame, *, require_title=True):
@@ -45,37 +82,51 @@ def _counter(crop):
 
 
 def read_progress(frame):
-    """Return 0..20 or None. Measure the entire track, including the unfilled end."""
-    img = cv2.resize(frame, (1600, 900))[710:840, :675]
+    """Locate the two aligned mission bars. Only the lower row counts."""
+    h, w = frame.shape[:2]
+    # Keep both rows even when the event panel moves or the image is cropped.
+    if h > 900:
+        w = round(w*900/h)
+        frame = cv2.resize(frame, (w, 900), interpolation=cv2.INTER_AREA)
+    img = frame[round(.24*frame.shape[0]):, :round(.72*w)]
     b, g, r = cv2.split(img.astype(np.int16))
-    pink = (r > 200) & (b > 190) & (g > 95) & (g < 212) & (r-g > 35)
-    violet = (b > 205) & (r > 90) & (r < 185) & (g < 155) & (b-r > 58)
-    empty = (g >= 38) & (g <= 92) & (abs(r-g) < 13) & (abs(b-g) < 20)
-    # Restrict detection to the second row. Its neighbouring reward is outside the ROI.
-    mask = (pink | violet | empty)[25:108, 170:].astype(np.uint8)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, 5), np.uint8))
+    pink = (r > 192) & (b > 174) & (g > 85) & (g < 216) & (r-g > 30)
+    violet = (b > 192) & (r > 80) & (r < 191) & (g < 166) & (b-r > 54)
+    empty = (g >= 32) & (g <= 95) & (abs(r-g) < 15) & (abs(b-g) < 22)
+    mask = (pink | violet | empty).astype(np.uint8)
+    # Bridge the short antialiased seam, then remove text and vertical edges.
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, max(3, w//280 | 1)), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((1, max(3, w//10 | 1)), np.uint8))
     _, _, boxes, _ = cv2.connectedComponentsWithStats(mask)
-    for left, top, width, height, area in boxes[1:]:
-        if not (380 <= width <= 430 and 13 <= height <= 27 and area > .87*width*height):
+    bars = [(int(x), int(y+height//2), int(width)) for x,y,width,height,area in boxes[1:]
+            if .18*w < width < .60*w and .024*width < height < .079*width
+            and area > .80*width*height and x > .23*width]
+    for x, y, width in bars:
+        # The reference has two 407px tracks whose centres are 175px apart.
+        if not any(abs(x-u) < .04*width and abs(width-length) < .045*width
+                   and .36*width < y-v < .50*width for u,v,length in bars):
             continue
-        x, y = 170 + left, 25 + top + height//2
-        if not 190 <= x <= 238:
+        half = max(1, round(.010*width))
+        band = np.s_[y-half:y+half+1, x:x+width]
+        margin = round(.046*width)
+        rows = slice(y-margin, y+margin+1)
+        if violet[band].mean() > .94:
+            check = pink[rows, x-round(.20*width):x-round(.07*width)]
+            if check.mean() > .032:
+                return 20
             continue
-        band = np.s_[y-4:y+5, x:x+width]
-        if violet[band].mean() > .97:
-            check = pink[y-18:y+18, x-78:x-31]
-            return 20 if check.sum() > 55 else None
-        fill = pink[band].mean(axis=0) > .65
-        count = round(20 * fill.mean())
-        if count >= 20 or abs(20*fill.mean()-count) > .31:
-            return None
-        expected = np.arange(width) < fill.sum()
-        if np.count_nonzero(fill != expected) > 4 or (pink | empty)[band].mean() < .97:
-            return None
-        crop = img[y-17:y+18, x-94:x-7]
-        if np.count_nonzero(crop.min(axis=2) > 145) < 45:
-            return None
+        crop = img[rows, x-round(.23*width):x-round(.017*width)]
+        if (crop.min(axis=2) > 145).mean() < .016:
+            continue
         number = _counter(crop)
+        fill = pink[band].mean(axis=0) > .6
+        fraction = 20*fill.mean()
+        count = round(fraction)
+        expected = np.arange(width) < fill.sum()
+        if count >= 20 or abs(fraction-count) > .36:
+            continue
+        if np.count_nonzero(fill != expected) > .015*width or (pink | empty)[band].mean() < .95:
+            continue
         if number is None or number == count:
             return count
     return None

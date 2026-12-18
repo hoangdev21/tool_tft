@@ -451,6 +451,15 @@ class AutoBot:
         if reconnect:
             return "reconnect", reconnect
 
+        # The event shortcut is the landmark for the lobby. It can load before
+        # either of the two similar blue button templates matches.
+        checking = getattr(self, "checking_tribute", False)
+        shortcut = tribute.icon_position(self.screen_img) if checking else None
+        if shortcut:
+            button = tribute.play_position(self.screen_img)
+            if button:
+                return "choi", button
+
         def locate(name, threshold):
             match = self.tim_vi_tri_anh(name + ".png", threshold, re_capture=False)
             return match[0] if match else None
@@ -481,13 +490,11 @@ class AutoBot:
         # of taking the first button to cross the threshold.
         play = self.tim_vi_tri_anh("choi.png", .75, re_capture=False)
         start = self.tim_vi_tri_anh("batdau.png", .75, re_capture=False)
-        if self.config.get("on_tribute") and tribute.icon_position(self.screen_img):
+        if shortcut or (not checking and tribute.icon_position(self.screen_img)):
             pos = play[0] if play else self.tim_anh_xam_da_ty_le("choi.png", .65)[0]
-            if pos and pos[0] > .6*w and pos[1] > .74*h:
-                return "choi", pos
-            if start:
-                # An ambiguous button can open the mission, never start a game.
-                return "choi", None
+            if not pos or pos[0] <= .6*w or pos[1] <= .74*h:
+                pos = tribute.play_position(self.screen_img)
+            return "choi", pos
         if play and (not start or play[1] > start[1]):
             return "choi", play[0]
         if start:
@@ -590,7 +597,7 @@ class AutoBot:
         if not icon:
             self.log("Chưa thấy biểu tượng Nhiệm Vụ Tri Ân phía trên nút CHƠI.")
             return None
-        self.log("Mở Nhiệm Vụ Tri Ân để kiểm tra mốc 20 trận.")
+        self.log(f"Mở Nhiệm Vụ Tri Ân tại {icon} để kiểm tra dòng 20 trận.")
         if self.click(*icon) is False:
             return None
         return self._read_tribute_page()
@@ -604,11 +611,8 @@ class AutoBot:
             if not self.chup():
                 previous = back = None
                 continue
-            back = tribute.back_position(self.screen_img)
-            if not back:
-                previous = None
-                continue
             value = tribute.read_progress(self.screen_img)
+            back = tribute.back_position(self.screen_img, require_title=value is None)
             if value is not None and value == previous:
                 progress = value
                 self.log(f"Nhiệm Vụ Tri Ân: {progress}/20. Còn {20 - progress} trận.")
@@ -622,10 +626,18 @@ class AutoBot:
                     return None
                 if self._screen()[0] == "choi":
                     return progress
-                back = tribute.back_position(self.screen_img) if self.screen_img is not None else None
+                if progress is None or self.screen_img is None or tribute.read_progress(self.screen_img) != progress:
+                    return None
+                back = tribute.back_position(self.screen_img, require_title=False)
             if not back:
-                self.log("Chưa nhận diện được trang nhiệm vụ và nút TRỞ VỀ.")
-                return None
+                if progress is None:
+                    self.log("Chưa nhận diện được trang nhiệm vụ và nút TRỞ VỀ.")
+                    return None
+                self.log("Đã đọc nhiệm vụ. Dùng phím Quay lại của Android để về sảnh.")
+                if should_stop(self) or is_paused(self):
+                    return None
+                run_adb(["-s", self.port, "shell", "input", "keyevent", "KEYCODE_BACK"])
+                break
             if progress is None:
                 self.log("Chưa đọc được hai kết quả trùng nhau ở dòng 20 trận.")
             self.log("Trở về sảnh.")
@@ -650,7 +662,8 @@ class AutoBot:
             return
         self.last_bucket = None
         on_tribute = self.config.get("on_tribute")
-        if on_tribute:
+        self.checking_tribute = bool(on_tribute or self.config.get("auto_tribute"))
+        if self.checking_tribute:
             self.log("Đang tìm sảnh để đọc Nhiệm Vụ Tri Ân trước khi bấm CHƠI.")
         else:
             self.log(f"Đang nhận diện màn hình. Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận.")
@@ -677,7 +690,7 @@ class AutoBot:
             if stage != previous:
                 self.log(names[stage])
                 previous = stage
-            if on_tribute and stage in ("batdau", "dauthuong"):
+            if self.checking_tribute and stage in ("batdau", "dauthuong"):
                 # Do not repeatedly send Back if Android shows an exit dialog.
                 attempts = back_attempts.get(stage, 0)
                 if attempts < 2:
@@ -689,15 +702,14 @@ class AutoBot:
                         back_attempts[stage] += 1
                     self.sleep_and_check(2)
                 continue
-            if on_tribute and stage == "accept":
+            if self.checking_tribute and stage == "accept":
                 self.sleep_and_check(1)
                 continue
-            if on_tribute and stage in ("choi", "unknown"):
+            if self.checking_tribute and stage in ("choi", "unknown"):
                 if stage == "choi":
                     back_attempts.clear()
                     played = self._tribute_progress()
                 elif (getattr(self, "screen_img", None) is not None
-                      and tribute.back_position(self.screen_img)
                       and tribute.read_progress(self.screen_img) is not None):
                     # Also handle a restart while the mission page is already open.
                     played = self._read_tribute_page()
@@ -716,8 +728,9 @@ class AutoBot:
                 self.gioi_han_tran = self.sotran + remaining
                 self.started, self.action, self.result_seen = None, 0, False
                 self._save()
-                on_tribute(self)
-                on_tribute = None
+                if on_tribute:
+                    on_tribute(self)
+                self.checking_tribute = False
                 if not remaining:
                     self.log("Đã đủ 20/20. Không cần chơi thêm.")
                     return
@@ -863,7 +876,7 @@ def get_active_devices(auto_connect_mumu=True, custom_ports=None, max_tabs=30):
     return active
 
 def worker(device, index, account_queue=None):
-    bot = AutoBot(device, index)
+    bot = AutoBot(device, index, config={"auto_tribute": True})
     bot.chay_tu_choi()
 
 if __name__ == "__main__":

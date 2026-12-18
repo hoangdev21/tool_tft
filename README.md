@@ -15,7 +15,7 @@ Sau khi quét, bấm **Bắt đầu** dưới nhật ký để chạy riêng m�
 
 Để TFT ở sảnh khi bắt đầu. Bot tự tính số trận còn thiếu theo **Nhiệm Vụ Tri Ân** của từng máy. Khi đủ trận, máy chạy riêng sẽ đăng xuất và dừng. Bấm **Bắt đầu** lần nữa để giao lượt mới.
 
-**Bắt đầu tất cả** cũng đọc nhiệm vụ riêng trên mỗi máy. Bot đo thanh tiến độ và đối chiếu với bộ đếm khi Tesseract đọc được số.
+**Bắt đầu tất cả** cũng đọc nhiệm vụ riêng trên mỗi máy. Bot tìm biểu tượng mặt cười tím phía trên nút **CHƠI**, rồi đọc thanh bên dưới của hai nhiệm vụ. Dấu tích ở hàng **Chơi 1 trận** chỉ áp dụng cho hàng đó. Bot đo thanh **Chơi 20 trận** và đối chiếu với bộ đếm bên trái khi Tesseract đọc được số.
 
 ## Lưu user theo từng máy
 
