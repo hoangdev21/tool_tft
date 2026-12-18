@@ -18,13 +18,14 @@ def icon_position(frame):
         return round(.875*w), round(.63*h)
 
 
-def back_position(frame):
+def back_position(frame, *, require_title=True):
     h, w = frame.shape[:2]
     hsv = cv2.cvtColor(cv2.resize(frame, (800, 450)), cv2.COLOR_BGR2HSV)
     gold = cv2.inRange(hsv, (12, 38, 145), (36, 210, 255))
     # Require both the gold arrow/label and the white heading below them.
     title = cv2.inRange(hsv[48:85, 38:242], (0, 0, 175), (179, 75, 255))
-    if gold[12:39, 25:65].mean() > 12 and gold[12:39, 65:125].mean() > 10 and title.mean() > 18:
+    if (gold[12:39, 25:65].mean() > 12 and gold[12:39, 65:125].mean() > 10
+            and (not require_title or title.mean() > 18)):
         return round(.09*w), round(.055*h)
 
 

@@ -433,6 +433,7 @@ class AutoBot:
 
     def _screen(self):
         """Chỉ đọc một khung hình. Không gửi thao tác nếu không xác định được bước."""
+        self.screen_img = None
         if not self.chup():
             return "unknown", None
         w, h = self._screen_size
@@ -476,10 +477,24 @@ class AutoBot:
         pos, _ = self.tim_anh_xam_da_ty_le("chapnhan.png", .58)
         if pos and .25*w < pos[0] < .75*w and pos[1] > .4*h:
             return "accept", pos
-        for name, threshold in (("batdau", .75), ("dauthuong", .65), ("choi", .75)):
-            pos = locate(name, threshold)
-            if pos:
-                return name, pos
+        # CHƠI and BẮT ĐẦU share a blue border. Compare both matches instead
+        # of taking the first button to cross the threshold.
+        play = self.tim_vi_tri_anh("choi.png", .75, re_capture=False)
+        start = self.tim_vi_tri_anh("batdau.png", .75, re_capture=False)
+        if self.config.get("on_tribute") and tribute.icon_position(self.screen_img):
+            pos = play[0] if play else self.tim_anh_xam_da_ty_le("choi.png", .65)[0]
+            if pos and pos[0] > .6*w and pos[1] > .74*h:
+                return "choi", pos
+            if start:
+                # An ambiguous button can open the mission, never start a game.
+                return "choi", None
+        if play and (not start or play[1] > start[1]):
+            return "choi", play[0]
+        if start:
+            return "batdau", start[0]
+        pos = locate("dauthuong", .65)
+        if pos:
+            return "dauthuong", pos
         return "unknown", None
 
     def _play_step(self, xp):
@@ -539,6 +554,27 @@ class AutoBot:
         self.log(note)
         return 2 if i == 29 else .2
 
+    def _return_to_lobby(self, stage):
+        # Recheck after the transition animation before leaving a room.
+        self.sleep_and_check(.75)
+        if should_stop(self) or self._screen()[0] != stage:
+            return False
+        if should_stop(self) or is_paused(self):
+            return False
+        back = tribute.back_position(self.screen_img, require_title=False)
+        if back:
+            self.log("Bấm TRỞ VỀ để kiểm tra Nhiệm Vụ Tri Ân.")
+            if self.click(*back) is False:
+                self.sleep_and_check(1)
+                return False
+        else:
+            self.log("Gửi nút Quay lại của Android để về sảnh kiểm tra nhiệm vụ.")
+            if should_stop(self) or is_paused(self):
+                return False
+            run_adb(["-s", self.port, "shell", "input", "keyevent", "KEYCODE_BACK"])
+        self.sleep_and_check(2)
+        return True
+
     def _tribute_progress(self):
         icon = tribute.icon_position(self.screen_img)
         # The event shortcut sometimes appears a moment after the lobby buttons.
@@ -557,6 +593,9 @@ class AutoBot:
         self.log("Mở Nhiệm Vụ Tri Ân để kiểm tra mốc 20 trận.")
         if self.click(*icon) is False:
             return None
+        return self._read_tribute_page()
+
+    def _read_tribute_page(self):
         previous = progress = back = None
         for _ in range(8):
             self.sleep_and_check(.75)
@@ -581,7 +620,6 @@ class AutoBot:
                 self.sleep_and_check(0)
                 if should_stop(self):
                     return None
-                self.screen_img = None
                 if self._screen()[0] == "choi":
                     return progress
                 back = tribute.back_position(self.screen_img) if self.screen_img is not None else None
@@ -611,12 +649,9 @@ class AutoBot:
         if self.sotran >= self.gioi_han_tran:
             return
         self.last_bucket = None
-        confirm_limit = self.config.get("confirm_limit")
         on_tribute = self.config.get("on_tribute")
         if on_tribute:
             self.log("Đang tìm sảnh để đọc Nhiệm Vụ Tri Ân trước khi bấm CHƠI.")
-        elif confirm_limit:
-            self.log("Đang tìm nút CHƠI ở sảnh. Bot sẽ chờ bạn xác nhận số trận trước khi bấm.")
         else:
             self.log(f"Đang nhận diện màn hình. Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận.")
         names = {"unknown": "Chưa rõ màn hình hoặc đang tải. Chờ và quét lại.",
@@ -631,6 +666,7 @@ class AutoBot:
                  "result": "Kết quả • CHƠI LẠI"}
         previous = None
         last_click = {}
+        back_attempts = {}
         while not should_stop(self):
             if is_paused(self):
                 self.sleep_and_check(.2)
@@ -641,40 +677,54 @@ class AutoBot:
             if stage != previous:
                 self.log(names[stage])
                 previous = stage
-            if stage in ("unknown", "locked", "loading", "login_form"):
-                self.sleep_and_check(.8)
+            if on_tribute and stage in ("batdau", "dauthuong"):
+                # Do not repeatedly send Back if Android shows an exit dialog.
+                attempts = back_attempts.get(stage, 0)
+                if attempts < 2:
+                    if self._return_to_lobby(stage):
+                        back_attempts[stage] = attempts + 1
+                else:
+                    if attempts == 2:
+                        self.log("Chưa về được sảnh. Vẫn quét tự động, chưa bắt đầu trận.")
+                        back_attempts[stage] += 1
+                    self.sleep_and_check(2)
                 continue
-            if confirm_limit and stage in ("choi", "dauthuong", "batdau"):
-                if on_tribute and stage == "choi":
+            if on_tribute and stage == "accept":
+                self.sleep_and_check(1)
+                continue
+            if on_tribute and stage in ("choi", "unknown"):
+                if stage == "choi":
+                    back_attempts.clear()
                     played = self._tribute_progress()
-                    if should_stop(self):
-                        return
-                    if played is None and is_paused(self):
-                        continue
-                    if played is not None:
-                        remaining = 20 - played
-                        # A resumed named run already includes some of these games.
-                        if not self.config.get("progress_key"):
-                            self.sotran = 0
-                        self.gioi_han_tran = self.sotran + remaining
-                        self.started, self.action, self.result_seen = None, 0, False
-                        self._save()
-                        on_tribute(self)
-                        if not remaining:
-                            self.log("Đã đủ 20/20. Không cần chơi thêm.")
-                            return
-                        self.log(f"Đã về sảnh. Sẽ chơi thêm {remaining} trận.")
-                        confirm_limit = None
-                        continue
-                    self.log("Hãy kiểm tra và về sảnh trước khi xác nhận thủ công.")
-                selected = confirm_limit(self)
-                if not selected or should_stop(self):
+                elif (getattr(self, "screen_img", None) is not None
+                      and tribute.back_position(self.screen_img)
+                      and tribute.read_progress(self.screen_img) is not None):
+                    # Also handle a restart while the mission page is already open.
+                    played = self._read_tribute_page()
+                else:
+                    self.sleep_and_check(.8)
+                    continue
+                if should_stop(self):
                     return
-                confirm_limit = None
-                self.gioi_han_tran = selected
+                if played is None:
+                    self.log("Chưa xác nhận được nhiệm vụ. Tự kiểm tra lại sau 3 giây.")
+                    self.sleep_and_check(3)
+                    continue
+                remaining = 20 - played
+                if not self.config.get("progress_key"):
+                    self.sotran = 0
+                self.gioi_han_tran = self.sotran + remaining
+                self.started, self.action, self.result_seen = None, 0, False
                 self._save()
-                self.log(f"Đã xác nhận {selected} trận. Đã hoàn thành {self.sotran} trận.")
-                # The player may have navigated elsewhere while checking the account.
+                on_tribute(self)
+                on_tribute = None
+                if not remaining:
+                    self.log("Đã đủ 20/20. Không cần chơi thêm.")
+                    return
+                self.log(f"Đã về sảnh. Sẽ chơi thêm {remaining} trận.")
+                continue
+            if stage in ("unknown", "locked", "loading", "login_form") or (stage == "choi" and not pos):
+                self.sleep_and_check(.8)
                 continue
             if stage == "game":
                 self.sleep_and_check(self._play_step(pos))

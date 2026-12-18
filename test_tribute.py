@@ -64,13 +64,15 @@ class TributeTests(unittest.TestCase):
         frames = iter([("choi",(1,1)), ("choi",(2,2)), ("choi",(3,3))])
         def screen():
             if no_return and bot.click.call_count >= 2:
+                if bot._screen.call_count >= 12:
+                    tool.STOP_BOT = True
                 return "loading", None
             frame = next(frames, None)
             if not frame:
                 tool.STOP_BOT = True
                 return "unknown", None
             return frame
-        bot._screen = screen
+        bot._screen = Mock(side_effect=screen)
         def capture():
             bot.screen_img = mission(n) if not miss else lobby
             return True
@@ -96,13 +98,13 @@ class TributeTests(unittest.TestCase):
 
     def test_missing_page_does_not_play(self):
         bot, fallback, received = self.run_bot(9, miss=True)
-        fallback.assert_called_once_with(bot)
+        fallback.assert_not_called()
         received.assert_not_called()
-        bot.click.assert_called_once_with(1400,567)
+        self.assertEqual([c.args for c in bot.click.call_args_list], [(1400,567)]*3)
 
     def test_no_lobby_after_back(self):
         bot, fallback, received = self.run_bot(9, no_return=True)
-        fallback.assert_called_once_with(bot)
+        fallback.assert_not_called()
         received.assert_not_called()
         self.assertEqual(bot.click.call_count, 2)
 

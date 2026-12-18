@@ -20,7 +20,6 @@ const accent='bg-[#ffdbad] text-[#282019]'
 const panelButton='bg-[#e7f0f5] text-[#183344] dark:bg-[#334853] dark:text-white'
 const stamp=()=>new Date().toTimeString().slice(0,8)
 const pad=n=>String(n).padStart(2,'0')
-const validLimit=value=>/^[0-9]{1,9}$/.test(value)&&Number(value)>0
 const bridge=new Promise(resolve=>new QWebChannel(window.qt.webChannelTransport, channel=>resolve(channel.objects.bot)))
 async function rpc(op,data={}){
   const api=await bridge
@@ -45,7 +44,7 @@ function TextField({name,title,value,onChange,type='text',...props}){
 function IconAction({title,children,...props}){
   return <GlassButtonGroupItem aria-label={title} title={title} {...props}>{children}</GlassButtonGroupItem>
 }
-function LogPane({editCount,device, number, data, focus, toggle, notify, paused, stopping, scanning, start, manage}){
+function LogPane({device, number, data, focus, toggle, notify, paused, stopping, scanning, start, manage}){
   const log=useRef(null), follow=useRef(true)
   useEffect(()=>{
     if(follow.current)log.current.scrollTop=log.current.scrollHeight
@@ -60,12 +59,9 @@ function LogPane({editCount,device, number, data, focus, toggle, notify, paused,
   const status=data.active&&stopping?'Đang dừng':data.active&&(paused||data.paused)&&!stoppingDevice?'Tạm dừng':data.status
   const tone={'Đang chạy':'active',done:'active','Đã đăng xuất':'active','Lỗi':'error','Tạm dừng':'waiting','Chờ đăng nhập':'waiting','Chờ đăng xuất':'waiting','Đang đăng xuất':'waiting','Chưa xác nhận đăng xuất':'waiting'}[status]||''
   const blocked=scanning||paused||stopping||data.paused
-  const waiting=data.gate&&data.status==='Chờ số trận'
-  const countOK=validLimit(data.draft)&&Number(data.draft)>data.games
   const login=data.gate&&data.status==='Chờ đăng nhập'
   async function acknowledge(){
-    if(waiting&&!countOK)return
-    try{await rpc('ack',{device,gate:data.gate,limit:waiting?data.draft:undefined})}catch(e){notify(e.message)}
+    try{await rpc('ack',{device,gate:data.gate})}catch(e){notify(e.message)}
   }
   return <section className="device" aria-label={'Máy '+number}>
     <div className="deviceHead">
@@ -79,15 +75,10 @@ function LogPane({editCount,device, number, data, focus, toggle, notify, paused,
     </div>
     {(data.name||data.gate)&&<div className="assignment">
       <span title={data.name}>{data.total?data.number+'/'+data.total+' · ':null}<b>{data.name}</b></span>
-      {waiting&&<label className="roomCount">Số trận
-        <input aria-label={'Số trận Máy '+pad(number)} inputMode="numeric" autoComplete="off"
-          value={data.draft} disabled={blocked} aria-invalid={!countOK} onFocus={e=>e.target.select()}
-          onChange={e=>editCount(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)acknowledge()}}/>
-      </label>}
-      {data.gate&&<GlassButton size="sm" material="tinted" className={accent} disabled={blocked||(waiting&&!countOK)}
-        onClick={acknowledge}>{waiting?'Xác nhận':login?'Đúng tài khoản':'Đã đăng xuất'}</GlassButton>}
+      {data.gate&&<GlassButton size="sm" material="tinted" className={accent} disabled={blocked}
+        onClick={acknowledge}>{login?'Đúng tài khoản':'Đã đăng xuất'}</GlassButton>}
     </div>}
-    <div className="progress"><span className={'status '+(waiting?'waiting':tone)}><i/>{waiting&&!countOK?'Nhập số nguyên lớn hơn '+data.games:status}</span><span>{data.pendingLimit?'Đã chơi '+data.games+' trận':data.limit===0?'Đã đủ 20/20':<><b>{data.games}</b> / {data.limit} trận</>}</span></div>
+    <div className="progress"><span className={'status '+tone}><i/>{status}</span><span>{data.pendingLimit?(data.games?'Đã chơi '+data.games+' trận':'Tự động'):data.limit===0?'Đã đủ 20/20':<><b>{data.games}</b> / {data.limit} trận</>}</span></div>
     <div className="rail"><div style={{width:data.pendingLimit?'0%':data.limit===0?'100%':100*data.games/data.limit+'%'}}/></div>
     <div className="console" ref={log} role="log" tabIndex={0} onScroll={e=>{
       const el=e.currentTarget; follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<16
@@ -111,7 +102,7 @@ function LogPane({editCount,device, number, data, focus, toggle, notify, paused,
 }
 let sequence=0
 function idleMachine(limit){
-  return {games:0,limit,status:'Sẵn sàng',active:false,lines:[]}
+  return {games:0,limit,pendingLimit:true,status:'Sẵn sàng',active:false,lines:[]}
 }
 function append(data,text,time=stamp()){
   return {...data,lines:[...data.lines.slice(-1499),{text,time,id:++sequence}]}
@@ -142,7 +133,6 @@ function App(){
   const [paused,setPaused]=useState(false),[stopping,setStopping]=useState(false)
   const [scanError,setScanError]=useState(''),[dirtyScan,setDirtyScan]=useState(false)
   const pending=useRef(null),starting=useRef(false)
-  const limit=Number(cfg.gioi_han_tran),valid=validLimit(cfg.gioi_han_tran)
   const active=devices.filter(d=>machines[d]?.active)
   const pausedCount=paused?active.length:active.filter(d=>machines[d].paused).length
   const busy=active.length>0
@@ -150,9 +140,7 @@ function App(){
   const locked=busy||scanning
   const count=Math.ceil(devices.length/size),index=Math.min(Math.floor(offset/size),Math.max(0,count-1))
   const shown=focus?[focus]:devices.slice(index*size,(index+1)*size)
-  const limitRef=useRef(20)
-  if(valid)limitRef.current=limit
-  function modify(device,fn){setMachines(old=>({...old,[device]:fn(old[device]??idleMachine(limitRef.current))}))}
+  function modify(device,fn){setMachines(old=>({...old,[device]:fn(old[device]??idleMachine(20))}))}
   useEffect(()=>{
     const onResize=()=>setSize(capacity()),onKey=e=>{if(e.key==='Escape')setFocus(null)}
     window.addEventListener('resize',onResize);window.addEventListener('keydown',onKey)
@@ -170,10 +158,7 @@ function App(){
       if(e.kind==='devices'){
         setScanning(false);setFocus(null);setOffset(0)
         setDevices(e.devices)
-        setMachines(old=>Object.fromEntries(e.devices.map(d=>{
-          const personalLimit=e.personalLimits?.[d]
-          return [d,old[d]??{...idleMachine(personalLimit??limitRef.current),personalLimit}]
-        })))
+        setMachines(old=>Object.fromEntries(e.devices.map(d=>[d,old[d]??idleMachine(20)])))
         const error=e.error||(!e.devices.length?'Chưa thấy thiết bị. Hãy kiểm tra ADB rồi quét lại.':'')
         setScanError(error);setDirtyScan(false)
         setNotice(error||'Đã kết nối '+e.devices.length+' máy')
@@ -187,9 +172,9 @@ function App(){
           const current=old[d]??idleMachine(e.limit)
           if(!e.targets.includes(d))return [d,current]
           const working=e.assigned.includes(d)
-          return [d,append({...current,games:0,limit:e.limit,pendingLimit:e.individual,paused:false,
+          return [d,append({...current,games:0,limit:e.limit,pendingLimit:e.autoTribute,paused:false,
             name:e.label,label:e.label,number:null,total:null,gate:null,active:working,
-            status:working?'Đang chạy':'Không có lượt'},working?'Đang kiểm tra tiến độ đã lưu…':'Không còn tài khoản để phân cho máy này.')]
+            status:working?(e.autoTribute?'Đang kiểm tra nhiệm vụ':'Đang chạy'):'Không có lượt'},working?'Đang kiểm tra tiến độ đã lưu…':'Không còn tài khoản để phân cho máy này.')]
         })))
         setNotice(e.targets.length===1?'Đã bắt đầu trên '+e.targets[0]:'Điều khiển tất cả máy')
       }else if(e.kind==='pause_device'){
@@ -201,10 +186,10 @@ function App(){
       }else if(e.kind==='label'){
         modify(e.device,m=>({...m,name:e.name,label:e.name,gate:null}))
       }else if(e.kind==='limit'){
-        modify(e.device,m=>({...m,games:e.games??m.games,limit:e.limit,personalLimit:e.limit||m.personalLimit,pendingLimit:false,status:'Đang chạy',gate:null}))
+        modify(e.device,m=>({...m,games:e.games??m.games,limit:e.limit,pendingLimit:false,status:'Đang chạy',gate:null}))
         setHistoryVersion(v=>v+1)
       }else if(e.kind==='phase'){
-        modify(e.device,m=>({...m,status:e.status,gate:e.gate,draft:String(e.suggested??m.limit)}))
+        modify(e.device,m=>({...m,status:e.status,gate:e.gate}))
       }else if(e.kind==='completed'||e.kind==='history'){
 
         setHistoryVersion(v=>v+1)
@@ -224,7 +209,6 @@ function App(){
   function update(key,value){
     setCfg(old=>({...old,[key]:value}))
     if(['adb','ports'].includes(key))setDirtyScan(true)
-    if(key==='gioi_han_tran'&&validLimit(value))setMachines(old=>Object.fromEntries(Object.entries(old).map(([d,m])=>[d,m.games||m.personalLimit?m:{...m,limit:Number(value)}])))
   }
   function navigate(next){setPage(next)}
   function scan(){
@@ -237,17 +221,16 @@ function App(){
       })
     })
   }
-  const settingsOK=valid&&['threshold_normal','threshold_thoat'].every(k=>Number(cfg[k])>=.1&&Number(cfg[k])<=1)&&['x_thoat','y_thoat'].every(k=>/^-?\d+$/.test(cfg[k]))
+  const settingsOK=['threshold_normal','threshold_thoat'].every(k=>Number(cfg[k])>=.1&&Number(cfg[k])<=1)&&['x_thoat','y_thoat'].every(k=>/^-?\d+$/.test(cfg[k]))
   async function start(device){
     if(scanning||paused||stopping||starting.current||!devices.length||(device?machines[device].active:busy))return
     if(!settingsOK||dirtyScan){setPage('settings');setNotice(dirtyScan?'Hãy quét lại sau khi thay đổi kết nối.':'Kiểm tra lại cấu hình.');return}
     starting.current=true
     try{
-      const initial=device?(machines[device].personalLimit??limit):limit
       enterLabel('')
-      setIntent({op:'start',device,initial})
+      setIntent({op:'start',device})
       if(!await ask()){setNotice('Đã hủy yêu cầu bắt đầu.');return}
-      await rpc('start',{confirmed:true,direct:true,config:{...cfg,gioi_han_tran:initial},devices,device,
+      await rpc('start',{confirmed:true,direct:true,config:cfg,devices,device,
         label:device?labelRef.current.trim():undefined})
     }catch(e){setNotice(e.message)}finally{starting.current=false}
   }
@@ -317,7 +300,6 @@ function App(){
       </div>
       <div className={'terminals n'+shown.length}>
         {shown.map(d=><LogPane key={d} device={d} number={devices.indexOf(d)+1} data={machines[d]} focus={focus===d} paused={paused} stopping={stopping}
-          editCount={draft=>modify(d,m=>({...m,draft}))}
           toggle={()=>{setOffset(devices.indexOf(d));setFocus(focus?null:d)}} notify={setNotice} scanning={scanning} start={start} manage={manage}/>)}
       </div>
     </main>}
@@ -326,7 +308,6 @@ function App(){
         <div className="sheetHead"><h1>Cấu hình</h1>
         <GlassButton material="tinted" className={accent} disabled={locked} onClick={()=>scan()?.catch(()=>{})} icon={<ScanLine/>} iconPosition="start">Quét thiết bị</GlassButton></div>
         <div className="fields">
-          {input('gioi_han_tran','Số trận mặc định',{inputMode:'numeric'})}
           {input('ports','Cổng MuMu',{placeholder:'Tự quét hoặc nhập 16416, 16448'})}
           <div className="path">{input('adb','Đường dẫn ADB')}
             <GlassButton material="tinted" className={panelButton} disabled={locked} icon={<FolderOpen/>} iconPosition="start" onClick={async()=>{const p=await rpc('browse');if(p)update('adb',p)}}>Chọn tệp</GlassButton>
@@ -334,7 +315,7 @@ function App(){
           {input('threshold_normal','Ngưỡng nhận diện')}{input('threshold_thoat','Ngưỡng nút thoát')}
           {input('x_thoat','Tọa độ X dự phòng')}{input('y_thoat','Tọa độ Y dự phòng')}
         </div>
-        <p className="helper">{locked?'Có thể chỉnh cấu hình khi bot dừng và quét xong.':!settingsOK?'Nhập số trận nguyên dương, ngưỡng từ 0.1 đến 1 và tọa độ nguyên.':dirtyScan?'Đã thay đổi kết nối. Quét lại để cập nhật danh sách máy.':'Thay đổi áp dụng cho lần chạy tiếp theo.'}</p>
+        <p className="helper">{locked?'Có thể chỉnh cấu hình khi bot dừng và quét xong.':!settingsOK?'Nhập ngưỡng từ 0.1 đến 1 và tọa độ nguyên.':dirtyScan?'Đã thay đổi kết nối. Quét lại để cập nhật danh sách máy.':'Thay đổi áp dụng cho lần chạy tiếp theo.'}</p>
       </section>
     </main>}
     {page==='accounts'&&<AccountHistory rows={history} machines={machines} paused={paused} stopping={stopping}
@@ -346,7 +327,7 @@ function App(){
         {index+1} / {count}
         <GlassButton size="sm" aria-label="Trang sau" disabled={index+1===count} onClick={()=>setOffset((index+1)*size)} icon={<ChevronRight/>}/>
       </div>}
-      <GlassButton material="clear" icon={<Target/>} iconPosition="start" onClick={()=>navigate('settings')}>{valid?'Mặc định '+limit+' trận':'Kiểm tra số trận'}</GlassButton>
+      <GlassButton material="clear" icon={<Target/>} iconPosition="start" onClick={()=>navigate('settings')}>Tự động · Tri Ân</GlassButton>
     </footer>
     <GlassDialog alert controller={ask.controller}>
       <GlassDialogContent dim={0.42}>
@@ -355,8 +336,8 @@ function App(){
           'Chạy bot trên '+devices.length+' máy?'}</GlassDialogTitle>
         <GlassDialogDescription>{intent.op==='logout'?
           'Bot sẽ dừng trên máy này và đăng xuất tài khoản đang mở. Tiến độ được giữ lại. Hãy về sảnh trước khi đăng xuất.':
-          intent.device?'Dán tên user. Bot sẽ đọc Nhiệm Vụ Tri Ân ở sảnh và chỉ chơi số trận còn thiếu. Nếu không đọc được, bot sẽ chờ bạn nhập số trận.':
-          'Mỗi máy tự đọc Nhiệm Vụ Tri Ân và chơi đến khi đủ 20 trận. Nếu không đọc được, máy sẽ chờ xác nhận. Chạy nhóm không lưu tên.'}</GlassDialogDescription>
+          intent.device?'Dán tên user. Bot sẽ đọc Nhiệm Vụ Tri Ân ở sảnh và chỉ chơi số trận còn thiếu. Nếu chưa đọc được, bot sẽ tự kiểm tra lại.':
+          'Mỗi máy tự đọc Nhiệm Vụ Tri Ân và chơi đến khi đủ 20 trận. Máy chưa đọc được sẽ tự kiểm tra lại. Chạy nhóm không lưu tên.'}</GlassDialogDescription>
         {intent.op==='start'&&intent.device&&<div className="matchPrompt">
           <label className="directName">Tên tài khoản
             <input autoComplete="off" spellCheck={false} placeholder="Chỉ dán tên user" value={directLabel}

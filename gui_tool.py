@@ -6,7 +6,6 @@ from pathlib import Path
 import sys
 import threading
 import time
-import uuid
 
 from PySide6.QtCore import QObject, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QColor
@@ -20,13 +19,6 @@ from roster import Roster, account_label, history, parse_names, plan, start_run,
 
 HERE = Path(__file__).resolve().parent
 ENTRY = HERE / "web" / "dist" / "index.html"
-
-
-class LimitGate(threading.Event):
-    def __init__(self, games):
-        super().__init__()
-        self.games = games
-        self.limit = None
 
 
 class Bridge(QObject):
@@ -99,19 +91,6 @@ class Bridge(QObject):
             update_run(task, bot.sotran, "Đang chạy", bot.gioi_han_tran)
         self.received.emit(dict(kind="limit", device=bot.port, limit=bot.gioi_han_tran,
                                 games=bot.sotran))
-
-    def confirm_limit(self, bot):
-        gate = LimitGate(bot.sotran)
-        bot.log("Kiểm tra số trận trong TFT, nhập mục tiêu rồi bấm Xác nhận.")
-        self.received.emit(dict(kind="phase", device=bot.port, status="Chờ số trận",
-                                gate=uuid.uuid4().hex, wake=gate, suggested=bot.gioi_han_tran))
-        while not gate.wait(.15):
-            if tool.should_stop(bot):
-                return None
-        if tool.should_stop(bot):
-            return None
-        self.received.emit(dict(kind="limit", device=bot.port, limit=gate.limit))
-        return gate.limit
 
     def worker(self, device, index, config):
         cancelled = config["stop_event"]
@@ -283,14 +262,6 @@ class Bridge(QObject):
             if (not gate or gate[0] != data["gate"] or tool.PAUSE_BOT or tool.STOP_BOT
                     or (device in self.pauses and self.pauses[device].is_set())):
                 raise ValueError("Lượt chờ đã thay đổi hoặc đang tạm dừng.")
-            if isinstance(gate[1], LimitGate):
-                value = str(data.get("limit", ""))
-                if not value.isascii() or not value.isdecimal() or len(value)>9 or int(value)<=gate[1].games:
-                    raise ValueError("Mục tiêu phải lớn hơn số trận đã hoàn thành.")
-                limit = int(value)
-                if device in self.active_runs:
-                    update_run(self.active_runs[device], gate[1].games, "Đang chạy", limit)
-                self.device_limits[device] = gate[1].limit = limit
             self.gates.pop(device)
             gate[1].set()
             return
@@ -397,12 +368,11 @@ class Bridge(QObject):
                 self.active_runs[device] = key
             if direct:
                 config["on_tribute"] = self.on_tribute
-                config["confirm_limit"] = self.confirm_limit
             elif device:
                 self.device_limits[device] = limit
             self.running.update(assigned)
             self.deliver(dict(kind="start", devices=self.devices, targets=targets, assigned=assigned,
-                              individual=bool(device), limit=limit, label=config.get("label"),
+                              individual=bool(device), autoTribute=direct, limit=limit, label=config.get("label"),
                               total=len(names), completed=len(self.roster.data["done"]) if names else 0))
             for i, d in enumerate(self.devices, 1):
                 if d in assigned:
