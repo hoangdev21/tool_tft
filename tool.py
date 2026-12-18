@@ -1,5 +1,6 @@
 import json
 import math
+from queue import Empty
 from pathlib import Path
 import subprocess
 import time
@@ -656,14 +657,36 @@ class AutoBot:
         self.log("Đã bấm TRỞ VỀ nhưng chưa thấy lại nút CHƠI.")
         return None
 
+    def _apply_limit_request(self):
+        """Only the device worker may change its own in-flight game target."""
+        requests = self.config.get("limit_requests")
+        if requests is None:
+            return False
+        try:
+            target = requests.get_nowait()
+        except Empty:
+            return False
+        if target <= self.sotran:
+            self.log(f"Đã chơi {self.sotran} trận. Mục tiêu mới phải lớn hơn số đã chơi.")
+            return False
+        self.checking_tribute = False
+        self.config["manual_limit"] = self.gioi_han_tran = target
+        self._save()
+        self.config["on_tribute"](self)
+        self.log(f"Đặt thủ công {target} trận cho lượt này. Còn {target - self.sotran} trận.")
+        return True
+
     def chay_tu_choi(self, username="Guest"):
         self._restore()
         if self.sotran >= self.gioi_han_tran:
             return
         self.last_bucket = None
         on_tribute = self.config.get("on_tribute")
-        self.checking_tribute = bool(on_tribute or self.config.get("auto_tribute"))
-        if self.checking_tribute:
+        manual = self.config.get("manual_limit")
+        self.checking_tribute = not manual and bool(on_tribute or self.config.get("auto_tribute"))
+        if manual:
+            self.log(f"Chạy thử {manual} trận. Bỏ qua Tri Ân cho lượt này.")
+        elif self.checking_tribute:
             self.log("Đang tìm sảnh để đọc Nhiệm Vụ Tri Ân trước khi bấm CHƠI.")
         else:
             self.log(f"Đang nhận diện màn hình. Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận.")
@@ -684,9 +707,11 @@ class AutoBot:
             if is_paused(self):
                 self.sleep_and_check(.2)
                 continue
+            self._apply_limit_request()
             stage, pos = self._screen()
             if should_stop(self) or is_paused(self):
                 continue
+            self._apply_limit_request()
             if stage != previous:
                 self.log(names[stage])
                 previous = stage
@@ -718,6 +743,8 @@ class AutoBot:
                     continue
                 if should_stop(self):
                     return
+                if self._apply_limit_request():
+                    continue
                 if played is None:
                     self.log("Chưa xác nhận được nhiệm vụ. Tự kiểm tra lại sau 3 giây.")
                     self.sleep_and_check(3)
@@ -751,7 +778,7 @@ class AutoBot:
                     self._save()
                     text = f"Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận."
                     if self.sotran >= self.gioi_han_tran:
-                        if self.config.get("progress_key") or self.config.get("individual"):
+                        if self.config.get("individual") or (self.config.get("progress_key") and not self.config.get("on_tribute")):
                             self.log(text + " Chuẩn bị đăng xuất.")
                         else:
                             self.log("done - " + text + " Dừng bot trên máy này.")

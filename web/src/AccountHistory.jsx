@@ -72,7 +72,7 @@ export default function AccountHistory({rows,machines,paused,stopping,onPause}){
           </li>
         })}
         {!visible.length&&<li className="historyEmpty"><UsersRound size={30}/>
-          {!rows.length?'Bấm Bắt đầu trên từng máy và dán tên tài khoản để theo dõi tại đây.':'Không có lượt chạy phù hợp.'}</li>}
+          {!rows.length?'Bấm Bắt đầu để tự tạo tên và theo dõi tiến độ từng máy.':'Không có lượt chạy phù hợp.'}</li>}
       </ol>
       <div className="historyTotal" aria-live="polite"><span>{users} tài khoản · {visible.length} lượt</span>
         <span>Đã chơi <strong>{totalGames}</strong> trận</span></div>

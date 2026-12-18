@@ -102,6 +102,25 @@ def start_run(name, device):
         return key, row[1] if row else 0
 
 
+def start_generated_runs(numbers, limits):
+    """Allocate a fresh name and progress key per device in one transaction."""
+    runs = {}
+    with closing(history_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        for device, number in numbers.items():
+            while True:
+                key = uuid.uuid4().hex
+                name = f"May{number:02d}-{key[:10]}"
+                if not db.execute("SELECT 1 FROM runs WHERE name=? COLLATE NOCASE LIMIT 1",
+                                  (name,)).fetchone():
+                    break
+            db.execute("""INSERT INTO runs (task,name,device,target,games,updated,status)
+                          VALUES (?,?,?,?,0,?, 'Đang chạy')""",
+                       (key, name, device, limits.get(device, 0), int(time.time())))
+            runs[device] = (key, name)
+    return runs
+
+
 def update_run(key, games, status, target=None):
     with closing(history_db()) as db, db:
         db.execute("UPDATE runs SET status=?, games=?, updated=?, target=COALESCE(?,target) WHERE task=?",

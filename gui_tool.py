@@ -3,6 +3,7 @@ import importlib
 import json
 import os
 from pathlib import Path
+from queue import SimpleQueue
 import sys
 import threading
 import time
@@ -15,10 +16,16 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 import tool
 from account_flow import Handoff
-from roster import Roster, account_label, history, parse_names, plan, start_run, update_run, roster_id, scan_accounts
+from roster import Roster, account_label, history, parse_names, plan, start_run, start_generated_runs, update_run, roster_id, scan_accounts
 
 HERE = Path(__file__).resolve().parent
 ENTRY = HERE / "web" / "dist" / "index.html"
+
+
+def match_target(value):
+    if type(value) is not int or not 1 <= value <= 999999999:
+        raise ValueError("Số trận phải là số nguyên dương, tối đa 9 chữ số.")
+    return value
 
 
 class Bridge(QObject):
@@ -39,6 +46,7 @@ class Bridge(QObject):
         self.dirty = False
         self.account_file = None  # Only explicit legacy imports use a file.
         self.active_runs = {}
+        self.limit_requests = {}
         self.gates = {}
         self.roster = None
         self.received.connect(self.deliver, Qt.QueuedConnection)
@@ -64,6 +72,7 @@ class Bridge(QObject):
             self.gates.pop(device, None)
             self.running.discard(device)
             self.active_runs.pop(device, None)
+            self.limit_requests.pop(device, None)
             self.cancel.pop(device, None)
             self.pauses.pop(device, None)
             self.logging_out.discard(device)
@@ -90,7 +99,7 @@ class Bridge(QObject):
         if task:
             update_run(task, bot.sotran, "Đang chạy", bot.gioi_han_tran)
         self.received.emit(dict(kind="limit", device=bot.port, limit=bot.gioi_han_tran,
-                                games=bot.sotran))
+                                games=bot.sotran, manual=bool(bot.config.get("manual_limit"))))
 
     def worker(self, device, index, config):
         cancelled = config["stop_event"]
@@ -265,6 +274,13 @@ class Bridge(QObject):
             self.gates.pop(device)
             gate[1].set()
             return
+        if op == "set_limit":
+            request = self.limit_requests.get(device)
+            if (not request or request[0] != data.get("label") or tool.STOP_BOT
+                    or self.cancel[device].is_set()):
+                raise ValueError("Lượt chạy đã thay đổi hoặc máy đã dừng.")
+            request[1].put(match_target(data.get("limit")))
+            return
         if op == "pause_device":
             event = self.pauses.get(device)
             if (event is None or self.cancel[device].is_set() or tool.STOP_BOT
@@ -347,6 +363,12 @@ class Bridge(QObject):
             if not direct and (self.dirty or data.get("signature") != plan(names, limit)["signature"]):
                 raise ValueError("acc.txt đã thay đổi. Kiểm tra danh sách và xác nhận lại.")
             targets = [device] if device else self.devices
+            manual = data.get("manualLimits", {})
+            if not isinstance(manual, dict) or any(d not in targets for d in manual):
+                raise ValueError("Hãy kiểm tra máy cần đặt số trận.")
+            manual = {d: match_target(n) for d, n in manual.items()}
+            if manual and (not direct or config.get("label")):
+                raise ValueError("Chỉ đặt số trận thử nghiệm trước khi bắt đầu lượt mới.")
             if self.running - self.logging_out:
                 if self.session_signature != roster_id(names):
                     raise ValueError("Danh sách tài khoản đã thay đổi. Hãy kết thúc phiên trước.")
@@ -360,12 +382,17 @@ class Bridge(QObject):
                 raise ValueError("Không còn tài khoản chưa giao cho máy này.")
             if not self.running:
                 tool.STOP_BOT = tool.PAUSE_BOT = False
+            generated = {}
             if config.get("label"):
                 key, saved_limit = start_run(config["label"], device)
                 if saved_limit:
                     config["gioi_han_tran"] = limit = saved_limit
                 config["progress_key"] = key
                 self.active_runs[device] = key
+            elif direct:
+                generated = start_generated_runs(
+                    {d: i for i, d in enumerate(self.devices, 1) if d in assigned}, manual)
+                self.active_runs.update({d: run[0] for d, run in generated.items()})
             if direct:
                 config["on_tribute"] = self.on_tribute
             elif device:
@@ -373,6 +400,7 @@ class Bridge(QObject):
             self.running.update(assigned)
             self.deliver(dict(kind="start", devices=self.devices, targets=targets, assigned=assigned,
                               individual=bool(device), autoTribute=direct, limit=limit, label=config.get("label"),
+                              labels={d: run[1] for d, run in generated.items()}, manualLimits=manual,
                               total=len(names), completed=len(self.roster.data["done"]) if names else 0))
             for i, d in enumerate(self.devices, 1):
                 if d in assigned:
@@ -380,6 +408,13 @@ class Bridge(QObject):
                     self.pauses[d] = threading.Event()
                     local = {**config, "stop_event": self.cancel[d],
                              "pause_event": self.pauses[d], "individual": bool(device)}
+                    if d in generated:
+                        local["progress_key"], local["label"] = generated[d]
+                    if d in manual:
+                        local["manual_limit"] = local["gioi_han_tran"] = manual[d]
+                    if direct:
+                        local["limit_requests"] = SimpleQueue()
+                        self.limit_requests[d] = (local["label"], local["limit_requests"])
                     threading.Thread(target=self.worker, args=(d, i, local), daemon=True).start()
             return
         raise ValueError("Không thể thực hiện thao tác này.")

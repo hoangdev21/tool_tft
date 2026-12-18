@@ -17,16 +17,22 @@ Sau khi quét, bấm **Bắt đầu** dưới nhật ký để chạy riêng m�
 
 **Bắt đầu tất cả** cũng đọc nhiệm vụ riêng trên mỗi máy. Bot tìm biểu tượng mặt cười tím phía trên nút **CHƠI**, rồi đọc thanh bên dưới của hai nhiệm vụ. Dấu tích ở hàng **Chơi 1 trận** chỉ áp dụng cho hàng đó. Bot đo thanh **Chơi 20 trận** và đối chiếu với bộ đếm bên trái khi Tesseract đọc được số.
 
-## Lưu user theo từng máy
+## Đặt số trận để chạy thử
 
-1. Bấm **Bắt đầu** dưới nhật ký của máy. Dán tên user vào **Tên tài khoản** rồi bấm **Tiếp tục**. Mỗi máy có mục tiêu riêng. Chỉ dán một tên viết liền, tối đa 64 ký tự. Đăng nhập trực tiếp trong Riot. Tool dùng tên bạn nhập để theo dõi và không đối chiếu danh tính trong game.
+Bấm biểu tượng **#** cạnh nút sao chép nhật ký trên máy cần thử. Nhập tổng số trận rồi bấm **Áp dụng**. Nếu máy chưa chạy, lựa chọn này chỉ áp dụng cho lượt kế tiếp, kể cả khi bấm **Bắt đầu tất cả**. Để trống rồi bấm **Áp dụng** để hủy số đã đặt trước khi chạy.
+
+Nếu máy đang chạy, hãy nhập tổng lớn hơn số trận đã hoàn thành. Ví dụ, máy đã chơi 1 trận, đặt 3 để chơi thêm 2 trận. Máy tạm dừng nhận thay đổi khi tiếp tục. Những máy khác vẫn tự đọc Tri Ân.
+
+## Tên lượt chạy và lịch sử từng máy
+
+1. Bấm **Bắt đầu** rồi **Tiếp tục**, hoặc **Bắt đầu tất cả** rồi xác nhận. Mỗi máy được cấp một tên riêng như `May02-a1b2c3d4e5`, có kiểm tra trùng trong lịch sử. Tên này chỉ để theo dõi lượt chạy. Đăng nhập trực tiếp trong Riot.
 2. Ở sảnh, bot mở **Nhiệm Vụ Tri Ân**, đọc dòng 20 trận hai lần, bấm **Trở về** và chờ thấy **CHƠI**. Ví dụ, 9/20 còn 11 trận. Lượt mới hiển thị 0/11. Nếu tiếp tục lượt đã ghi 3 trận, máy hiển thị 3/14. Khi thanh đã đầy và có dấu tích, bot bỏ qua bước chơi. Nếu đang ở phòng chờ hoặc màn hình chọn chế độ, bot tìm đường về sảnh trước. Nếu chưa đọc được, bot tự quét lại và không bắt đầu trận mới. Nếu game hiện hộp thoại chặn đường về, bạn có thể tự về sảnh để bot tiếp tục.
 3. Mở thẻ **Tài khoản** để xem tên, cổng máy, tiến độ và thời gian cập nhật. Khi đủ trận, bot về phòng chờ, đăng xuất rồi cập nhật **done** và dừng trên máy đó. Nếu bot đang **Chờ đăng xuất**, hãy đăng xuất trong game trước khi bấm **Đã đăng xuất**.
-4. Để chạy user tiếp theo, bấm **Bắt đầu** trên máy đó và dán tên mới. Muốn tiếp tục lượt dở, nhập đúng tên cũ trên cùng cổng ADB. Một lượt đã **done** luôn được giữ lại khi bắt đầu lượt mới.
+4. Mỗi lần bắt đầu sẽ tạo tên mới. Để tiếp tục lượt dở, chọn **Dùng lại tên cũ** trên cùng máy, nhập tên đã lưu rồi xác nhận. Lựa chọn này có khi bạn chưa đặt số trận thử nghiệm cho lượt tiếp theo.
 
 Trong thẻ **Tài khoản**, số thứ tự đánh theo các lượt đang hiển thị. Tên, số thứ tự và thanh tiến độ dùng chung màu cho cùng một user. Dùng ô tìm kiếm để lọc theo tên hoặc cổng máy. Các nút trạng thái đếm số lượt khớp với từ khóa. Cuối bảng là tổng số tài khoản riêng biệt, số lượt và số trận theo bộ lọc đang chọn.
 
-Lịch sử lưu cục bộ ở `%LOCALAPPDATA%\TFTAutoBot\runs.sqlite3`. Tool không cần đọc hoặc ghi `acc.txt`. Không nhập mật khẩu hoặc OTP vào tool. Nếu để trống tên hoặc dùng **Bắt đầu tất cả**, tool không ghi lịch sử theo user. Chạy cả nhóm giữ đăng nhập khi đủ trận.
+Lịch sử lưu cục bộ ở `%LOCALAPPDATA%\TFTAutoBot\runs.sqlite3`. Tool không cần đọc hoặc ghi `acc.txt`. Không nhập mật khẩu hoặc OTP vào tool. Khi chạy cả nhóm, từng máy vẫn có lịch sử riêng và giữ đăng nhập khi đủ trận.
 
 ## Phát triển giao diện
 

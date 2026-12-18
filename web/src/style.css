@@ -98,6 +98,10 @@ header,footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center
 .matchPrompt input[aria-invalid=true]{outline-color:#e18071}
 .matchPrompt small{grid-column:1/-1;text-align:center;font-size:12px;font-weight:450}
 .matchPrompt small[role=alert]{color:var(--warn)}
+.manualIcon{color:var(--warn)}
+.resumeName summary,.autoReset{font-size:13px;text-align:center;cursor:pointer}
+.resumeName summary{margin-bottom:8px}
+.autoReset{grid-column:1/-1;text-decoration:underline;text-underline-offset:3px}
 [role=alertdialog] button:disabled{opacity:.42;cursor:not-allowed}
 textarea{width:100%;resize:none;background:var(--line);min-height:105px}
 @media(max-width:924px){
