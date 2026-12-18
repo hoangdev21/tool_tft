@@ -13,14 +13,14 @@ Giao diện React chạy trong cửa sổ Qt WebEngine của `gui_tool.py`. Bả
 
 Sau khi quét, bấm **Bắt đầu** dưới nhật ký để chạy riêng một máy. **Kết thúc** dừng bot và giữ phiên đăng nhập. **Đăng xuất** yêu cầu xác nhận theo đúng cổng ADB và giữ tiến độ của lượt chưa xong. Dùng **Bắt đầu tất cả** trên thanh chung để chạy cả nhóm. Xem [hướng dẫn từng nút](ok.md).
 
-Khi TFT hiện nút **CHƠI** ở sảnh, nhập số trận trên thẻ của máy rồi xác nhận. Ví dụ, Máy 01 chạy 2 trận và Máy 02 chạy 5 trận. Máy 01 đủ 2 trận sẽ đăng xuất, báo **done** và dừng. Máy 02 tiếp tục chạy. Muốn giao lượt tiếp theo cho Máy 01, bấm **Bắt đầu** trên máy đó lần nữa.
+Để TFT ở sảnh khi bắt đầu. Bot tự tính số trận còn thiếu theo **Nhiệm Vụ Tri Ân** của từng máy. Khi đủ trận, máy chạy riêng sẽ đăng xuất và dừng. Bấm **Bắt đầu** lần nữa để giao lượt mới.
 
-Mỗi máy nhớ số trận đã xác nhận trong lúc tool đang mở. Bấm **Hủy** để giữ nguyên. **Bắt đầu tất cả** dùng **Cấu hình → Số trận mặc định**. Nhập số trận riêng không thay đổi giá trị này.
+**Bắt đầu tất cả** cũng đọc nhiệm vụ riêng trên mỗi máy. Số trận mặc định là gợi ý khi cần nhập tay. Bot đo thanh tiến độ và đối chiếu với bộ đếm khi Tesseract đọc được số.
 
 ## Lưu user theo từng máy
 
 1. Bấm **Bắt đầu** dưới nhật ký của máy. Dán tên user vào **Tên tài khoản** rồi bấm **Tiếp tục**. Mỗi máy có mục tiêu riêng. Chỉ dán một tên viết liền, tối đa 64 ký tự. Đăng nhập trực tiếp trong Riot. Tool dùng tên bạn nhập để theo dõi và không đối chiếu danh tính trong game.
-2. Khi thấy nút **CHƠI** ở sảnh TFT, bot dừng trước khi bấm và hiện **Chờ số trận**. Nếu đã ở màn hình chọn chế độ hoặc phòng chờ, bot cũng chờ xác nhận tại đó. Kiểm tra trong game rồi nhập tổng số trận của lượt trên thẻ máy và bấm **Xác nhận**. Ví dụ, nếu đã chơi 2 trận và muốn chạy thêm 3 trận, nhập 5. Bot quét lại màn hình và chỉ hỏi một lần trong lượt chạy. Bấm **Kết thúc** để dừng khi đang chờ.
+2. Ở sảnh, bot mở **Nhiệm Vụ Tri Ân**, đọc dòng 20 trận hai lần, bấm **Trở về** và chờ thấy **CHƠI**. Ví dụ, 9/20 còn 11 trận. Lượt mới hiển thị 0/11. Nếu tiếp tục lượt đã ghi 3 trận, máy hiển thị 3/14. Khi thanh đã đầy và có dấu tích, bot bỏ qua bước chơi. Nếu không đọc được hoặc bạn đã ở phòng chờ, bot hiện **Chờ số trận**. Hãy kiểm tra trong game, trở về sảnh và nhập tổng số trận của lượt, gồm cả số đã ghi trong lượt đó.
 3. Mở thẻ **Tài khoản** để xem tên, cổng máy, tiến độ và thời gian cập nhật. Khi đủ trận, bot về phòng chờ, đăng xuất rồi cập nhật **done** và dừng trên máy đó. Nếu bot đang **Chờ đăng xuất**, hãy đăng xuất trong game trước khi bấm **Đã đăng xuất**.
 4. Để chạy user tiếp theo, bấm **Bắt đầu** trên máy đó và dán tên mới. Muốn tiếp tục lượt dở, nhập đúng tên cũ trên cùng cổng ADB. Khi chờ xác nhận, bot gợi ý mục tiêu đã lưu. Một lượt đã **done** luôn được giữ lại khi bắt đầu lượt mới.
 

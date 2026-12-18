@@ -25,12 +25,12 @@ Dưới nhật ký của mỗi máy có ba nút. Đối chiếu cổng ADB trong
 - **Kết thúc** dừng bot trên máy đó, giữ tài khoản đăng nhập và tiến độ. Nút này không thoát trận hoặc tắt giả lập.
 - **Đăng xuất** dùng được cả khi máy đang chạy lẫn khi đã dừng. Hãy về sảnh, bấm nút rồi xác nhận. Tool dừng riêng máy này, mở Cài đặt và chờ thấy màn hình đăng nhập. Nếu chưa nhận diện được, tool báo **Chưa xác nhận đăng xuất**. Máy không tự nhận lượt khác khi đăng xuất bằng nút này.
 
-Thanh trên cùng điều khiển cả nhóm. **Bắt đầu tất cả** dùng khi chưa máy nào chạy và áp dụng **Cấu hình → Số trận mặc định** cho cả nhóm. Nút tạm dừng và nút dừng chung áp dụng cho các máy đang hoạt động. Khi tạm dừng chung, bạn vẫn có thể kết thúc từng máy.
+Thanh trên cùng điều khiển cả nhóm. **Bắt đầu tất cả** dùng khi chưa máy nào chạy và tự đọc nhiệm vụ trên từng máy. Nút tạm dừng và nút dừng chung áp dụng cho các máy đang hoạt động. Khi tạm dừng chung, bạn vẫn có thể kết thúc từng máy.
 
 ## Lưu user theo từng máy
 
 1. Bấm **Bắt đầu** dưới nhật ký của máy. Dán tên user vào **Tên tài khoản** rồi bấm **Tiếp tục**. Mỗi máy có mục tiêu riêng. Chỉ dán một tên viết liền, tối đa 64 ký tự. Đăng nhập trực tiếp trong Riot. Tool dùng tên bạn nhập để theo dõi và không đối chiếu danh tính trong game.
-2. Khi thấy nút **CHƠI** ở sảnh TFT, bot dừng trước khi bấm và hiện **Chờ số trận**. Nếu đã ở màn hình chọn chế độ hoặc phòng chờ, bot cũng chờ xác nhận tại đó. Kiểm tra trong game rồi nhập tổng số trận của lượt trên thẻ máy và bấm **Xác nhận**. Ví dụ, nếu đã chơi 2 trận và muốn chạy thêm 3 trận, nhập 5. Bot quét lại màn hình và chỉ hỏi một lần trong lượt chạy. Bấm **Kết thúc** để dừng khi đang chờ.
+2. Ở sảnh, bot mở **Nhiệm Vụ Tri Ân**, đọc dòng 20 trận hai lần, bấm **Trở về** và chờ thấy **CHƠI**. Ví dụ, 9/20 còn 11 trận. Lượt mới hiển thị 0/11. Nếu tiếp tục lượt đã ghi 3 trận, máy hiển thị 3/14. Khi thanh đã đầy và có dấu tích, bot bỏ qua bước chơi. Nếu không đọc được hoặc bạn đã ở phòng chờ, bot hiện **Chờ số trận**. Hãy kiểm tra trong game, trở về sảnh và nhập tổng số trận của lượt, gồm cả số đã ghi trong lượt đó.
 3. Mở thẻ **Tài khoản** để xem tên, cổng máy, tiến độ và thời gian cập nhật. Khi đủ trận, bot về phòng chờ, đăng xuất rồi cập nhật **done** và dừng trên máy đó. Nếu bot đang **Chờ đăng xuất**, hãy đăng xuất trong game trước khi bấm **Đã đăng xuất**.
 4. Để chạy user tiếp theo, bấm **Bắt đầu** trên máy đó và dán tên mới. Muốn tiếp tục lượt dở, nhập đúng tên cũ trên cùng cổng ADB. Khi chờ xác nhận, bot gợi ý mục tiêu đã lưu. Một lượt đã **done** luôn được giữ lại khi bắt đầu lượt mới.
 
@@ -53,7 +53,7 @@ Khi sao chép tool, giữ `gui_tool.py`, `tool.py`, `roster.py`, `account_flow.p
 - Cài **Python 3.11 64-bit** cho Windows. Giữ tùy chọn Python Launcher (`py`) trong bộ cài.
 - Cài **MuMu Player hoặc LDPlayer** và TFT. Bật ADB trên giả lập.
 - Giữ nguyên thư mục `adb` đi kèm, gồm `adb.exe`, `AdbWinApi.dll` và `AdbWinUsbApi.dll`. Nếu thiếu, có thể dùng **Chọn ADB** để trỏ đến `adb.exe` của giả lập.
-- Gói Python `pytesseract` cần có để mở tool. Chỉ cần cài thêm **Tesseract OCR** nếu dùng chức năng đọc chữ. Mã nguồn tìm chương trình tại `C:\Program Files\Tesseract-OCR\tesseract.exe`. Luồng chạy từ nút CHƠI hiện không gọi chức năng này.
+- Gói Python `pytesseract` cần có để mở tool. Chỉ cần cài thêm **Tesseract OCR** nếu dùng chức năng đọc chữ. Mã nguồn tìm chương trình tại `C:\Program Files\Tesseract-OCR\tesseract.exe`. Bot đo thanh tiến độ và đối chiếu với bộ đếm khi Tesseract đọc được số.
 
 Mở PowerShell trong thư mục chứa `gui_tool.py`. Nếu chuyển từ máy khác, tạo môi trường mới tại máy đích, bỏ qua thư mục `.venv` khi sao chép. Các phiên bản dưới đây khớp với môi trường đã kiểm tra trên máy hiện tại.
 

@@ -166,6 +166,39 @@ class GlassTests(unittest.TestCase):
         self.b.dispatch(dict(op="start", device=device, devices=self.devices, config=config,
                              direct=True, label=name, confirmed=True))
 
+    def test_tribute_updates_named_run_and_machine(self):
+        self.w.show()
+        self.wait(lambda: self.js("!!document.querySelector('.scanRow button:enabled')"), 40)
+        self.click(".scanRow button")
+        self.wait(lambda: self.js("document.querySelectorAll('.device').length===2"))
+        device = self.devices[1]
+        def screen(bot):
+            if bot.gioi_han_tran == 11:
+                bot.stop_event.set()
+            return "choi", (774, 467)
+        with patch.object(tool.AutoBot, "_screen", screen), \
+             patch.object(tool.AutoBot, "_tribute_progress", return_value=9):
+            self.direct_start(device, "TestUser")
+            self.wait(lambda: not self.b.running)
+        row = self.b.dispatch({"op":"history"})[0]
+        self.assertEqual((row["games"], row["target"]), (0, 11))
+        self.assertEqual(self.b.device_limits, {device: 11})
+        self.wait(lambda: self.js("document.querySelectorAll('.progress')[1].innerText.includes('/ 11 trận')"))
+        self.assertFalse(self.js("!!document.querySelector('.roomCount')"))
+        with patch.object(tool.AutoBot, "_screen", return_value=("choi", (774, 467))), \
+             patch.object(tool.AutoBot, "_tribute_progress", return_value=20), \
+             patch.object(gui.Handoff, "logout", return_value=True):
+            self.direct_start(device, "AlreadyDone")
+            self.wait(lambda: not self.b.running)
+        row = self.b.dispatch({"op":"history"})[0]
+        self.assertEqual((row["games"], row["target"], row["status"]), (0, 0, "done"))
+        self.assertEqual(self.b.device_limits, {device: 11})
+        self.wait(lambda: self.js("document.querySelectorAll('.progress')[1].innerText.includes('Đã đủ 20/20')"))
+        self.assertIn("Sẵn sàng", self.js("document.querySelectorAll('.progress')[0].innerText"))
+        self.click("header [role=radio]", 2)
+        self.wait(lambda: self.js("document.querySelector('.historyRow')?.innerText.includes('Đã đủ 20/20')"))
+        self.assertEqual(self.js("document.querySelector('.historyTotal strong').innerText"), "0")
+
     def test_named_login_saves_done_after_logout(self):
         self.b.account_file.write_text("OldUser",encoding="utf8")
         self.w.show()

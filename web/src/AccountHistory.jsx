@@ -53,7 +53,7 @@ export default function AccountHistory({rows}){
             <div className="runGames">{row.target?
               <><span><strong>{row.games}</strong> / {row.target} trận</span>
                 <progress aria-label={'Tiến độ '+row.name} value={row.games} max={row.target}/></>:
-              <span>Chưa đặt</span>}</div>
+              <span>{row.status==='done'||row.status==='Đang đăng xuất'?'Đã đủ 20/20':'Chưa đặt'}</span>}</div>
             <span className={'runState state'+group}><Icon size={16}/>{row.status}</span>
             <time dateTime={updated.toISOString()}>{clock.format(updated)}<small>{date.format(updated)}</small></time>
           </li>

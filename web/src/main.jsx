@@ -86,8 +86,8 @@ function LogPane({editCount,device, number, data, focus, toggle, notify, paused,
       {data.gate&&<GlassButton size="sm" material="tinted" className={accent} disabled={blocked||(waiting&&!countOK)}
         onClick={acknowledge}>{waiting?'Xác nhận':login?'Đúng tài khoản':'Đã đăng xuất'}</GlassButton>}
     </div>}
-    <div className="progress"><span className={'status '+(waiting?'waiting':tone)}><i/>{waiting&&!countOK?'Nhập số nguyên lớn hơn '+data.games:status}</span><span>{data.pendingLimit?'Đã chơi '+data.games+' trận':<><b>{data.games}</b> / {data.limit} trận</>}</span></div>
-    <div className="rail"><div style={{width:data.pendingLimit?'0%':100*data.games/data.limit+'%'}}/></div>
+    <div className="progress"><span className={'status '+(waiting?'waiting':tone)}><i/>{waiting&&!countOK?'Nhập số nguyên lớn hơn '+data.games:status}</span><span>{data.pendingLimit?'Đã chơi '+data.games+' trận':data.limit===0?'Đã đủ 20/20':<><b>{data.games}</b> / {data.limit} trận</>}</span></div>
+    <div className="rail"><div style={{width:data.pendingLimit?'0%':data.limit===0?'100%':100*data.games/data.limit+'%'}}/></div>
     <div className="console" ref={log} role="log" tabIndex={0} onScroll={e=>{
       const el=e.currentTarget; follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<16
     }}>
@@ -192,7 +192,7 @@ function App(){
       }else if(e.kind==='label'){
         modify(e.device,m=>({...m,name:e.name,label:e.name,gate:null}))
       }else if(e.kind==='limit'){
-        modify(e.device,m=>({...m,limit:e.limit,personalLimit:e.limit,pendingLimit:false,status:'Đang chạy',gate:null}))
+        modify(e.device,m=>({...m,games:e.games??m.games,limit:e.limit,personalLimit:e.limit||m.personalLimit,pendingLimit:false,status:'Đang chạy',gate:null}))
         setHistoryVersion(v=>v+1)
       }else if(e.kind==='phase'){
         modify(e.device,m=>({...m,status:e.status,gate:e.gate,draft:String(e.suggested??m.limit)}))
@@ -342,8 +342,8 @@ function App(){
           'Chạy bot trên '+devices.length+' máy?'}</GlassDialogTitle>
         <GlassDialogDescription>{intent.op==='logout'?
           'Bot sẽ dừng trên máy này và đăng xuất tài khoản đang mở. Tiến độ được giữ lại. Hãy về sảnh trước khi đăng xuất.':
-          intent.device?'Dán tên user. Khi thấy nút CHƠI ở sảnh TFT, bot sẽ chờ bạn xác nhận số trận trước khi bấm.':
-          'Chạy tài khoản đang mở, không lưu tên. Để lưu từng user, hãy bấm Bắt đầu trên từng máy.'}</GlassDialogDescription>
+          intent.device?'Dán tên user. Bot sẽ đọc Nhiệm Vụ Tri Ân ở sảnh và chỉ chơi số trận còn thiếu. Nếu không đọc được, bot sẽ chờ bạn nhập số trận.':
+          'Mỗi máy tự đọc Nhiệm Vụ Tri Ân và chơi đến khi đủ 20 trận. Nếu không đọc được, máy sẽ chờ xác nhận. Chạy nhóm không lưu tên.'}</GlassDialogDescription>
         {intent.op==='start'&&intent.device&&<div className="matchPrompt">
           <label className="directName">Tên tài khoản
             <input autoComplete="off" spellCheck={false} placeholder="Chỉ dán tên user" value={directLabel}
@@ -356,7 +356,7 @@ function App(){
         <GlassDialogFooter>
           <GlassDialogClose>Hủy</GlassDialogClose>
           <GlassDialogClose variant="solid" value="confirm" disabled={intent.op==='start'&&!!intent.device&&badLabel}>
-            {intent.op==='logout'?'Đăng xuất':intent.device?'Tiếp tục':'Xác nhận · '+intent.initial+' trận'}
+            {intent.op==='logout'?'Đăng xuất':intent.device?'Tiếp tục':'Xác nhận'}
           </GlassDialogClose>
         </GlassDialogFooter>
       </GlassDialogContent>

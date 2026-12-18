@@ -58,6 +58,8 @@ class Bridge(QObject):
             self.devices = list(dict.fromkeys(event["devices"]))
             event["devices"] = self.devices
             event["personalLimits"] = {d:self.device_limits[d] for d in self.devices if d in self.device_limits}
+        elif event["kind"] == "limit" and event["limit"] > 0:
+            self.device_limits[device] = event["limit"]
         elif event["kind"] == "phase":
             wake = event.pop("wake", None)
             if device in self.cancel and self.cancel[device].is_set():
@@ -88,6 +90,13 @@ class Bridge(QObject):
         except Exception as exc:
             event = dict(kind="devices", devices=[], error=str(exc))
         self.received.emit(event)
+
+    def on_tribute(self, bot):
+        task = bot.config.get("progress_key")
+        if task:
+            update_run(task, bot.sotran, "Đang chạy", bot.gioi_han_tran)
+        self.received.emit(dict(kind="limit", device=bot.port, limit=bot.gioi_han_tran,
+                                games=bot.sotran))
 
     def confirm_limit(self, bot):
         gate = LimitGate(bot.sotran)
@@ -372,7 +381,8 @@ class Bridge(QObject):
                     config["gioi_han_tran"] = limit = saved_limit
                 config["progress_key"] = key
                 self.active_runs[device] = key
-            if device and direct:
+            if direct:
+                config["on_tribute"] = self.on_tribute
                 config["confirm_limit"] = self.confirm_limit
             elif device:
                 self.device_limits[device] = limit

@@ -9,6 +9,7 @@ import socket
 import cv2
 import numpy as np
 import pytesseract
+import tribute
 from pytesseract import Output
 from screen_markers import account_screen, loading_screen, reconnect_target
 
@@ -535,13 +536,69 @@ class AutoBot:
             self._save()
         return 2 if i == 29 else .2
 
+    def _tribute_progress(self):
+        icon = tribute.icon_position(self.screen_img)
+        # The event shortcut sometimes appears a moment after the lobby buttons.
+        for _ in range(3):
+            if icon or should_stop(self):
+                break
+            self.sleep_and_check(.7)
+            if should_stop(self) or self._screen()[0] != "choi":
+                break
+            icon = tribute.icon_position(self.screen_img)
+        if should_stop(self) or PAUSE_BOT:
+            return None
+        if not icon:
+            self.log("Chưa thấy biểu tượng Nhiệm Vụ Tri Ân phía trên nút CHƠI.")
+            return None
+        self.log("Mở Nhiệm Vụ Tri Ân để kiểm tra mốc 20 trận.")
+        self.click(*icon)
+        previous = progress = back = None
+        for _ in range(8):
+            self.sleep_and_check(.75)
+            if should_stop(self):
+                return None
+            if not self.chup():
+                previous = back = None
+                continue
+            back = tribute.back_position(self.screen_img)
+            if not back:
+                previous = None
+                continue
+            value = tribute.read_progress(self.screen_img)
+            if value is not None and value == previous:
+                progress = value
+                self.log(f"Nhiệm Vụ Tri Ân: {progress}/20. Còn {20 - progress} trận.")
+                break
+            previous = value
+        if should_stop(self) or PAUSE_BOT:
+            return None
+        if not back:
+            self.log("Chưa nhận diện được trang nhiệm vụ và nút TRỞ VỀ.")
+            return None
+        if progress is None:
+            self.log("Chưa đọc được hai kết quả trùng nhau ở dòng 20 trận.")
+        self.log("Trở về sảnh.")
+        self.click(*back)
+        for _ in range(10):
+            self.sleep_and_check(.6)
+            if should_stop(self):
+                return None
+            if self._screen()[0] == "choi":
+                return progress
+        self.log("Đã bấm TRỞ VỀ nhưng chưa thấy lại nút CHƠI.")
+        return None
+
     def chay_tu_choi(self, username="Guest"):
         self._restore()
         if self.sotran >= self.gioi_han_tran:
             return
         self.last_bucket = None
         confirm_limit = self.config.get("confirm_limit")
-        if confirm_limit:
+        on_tribute = self.config.get("on_tribute")
+        if on_tribute:
+            self.log("Đang tìm sảnh để đọc Nhiệm Vụ Tri Ân trước khi bấm CHƠI.")
+        elif confirm_limit:
             self.log("Đang tìm nút CHƠI ở sảnh. Bot sẽ chờ bạn xác nhận số trận trước khi bấm.")
         else:
             self.log(f"Đang nhận diện màn hình. Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận.")
@@ -571,6 +628,26 @@ class AutoBot:
                 self.sleep_and_check(.8)
                 continue
             if confirm_limit and stage in ("choi", "dauthuong", "batdau"):
+                if on_tribute and stage == "choi":
+                    played = self._tribute_progress()
+                    if should_stop(self):
+                        return
+                    if played is not None:
+                        remaining = 20 - played
+                        # A resumed named run already includes some of these games.
+                        if not self.config.get("progress_key"):
+                            self.sotran = 0
+                        self.gioi_han_tran = self.sotran + remaining
+                        self.started, self.action, self.result_seen = None, 0, False
+                        self._save()
+                        on_tribute(self)
+                        if not remaining:
+                            self.log("Đã đủ 20/20. Không cần chơi thêm.")
+                            return
+                        self.log(f"Đã về sảnh. Sẽ chơi thêm {remaining} trận.")
+                        confirm_limit = None
+                        continue
+                    self.log("Hãy kiểm tra và về sảnh trước khi xác nhận thủ công.")
                 selected = confirm_limit(self)
                 if not selected or should_stop(self):
                     return
