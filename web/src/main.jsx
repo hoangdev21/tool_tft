@@ -135,6 +135,7 @@ function App(){
   function enterLabel(value){labelRef.current=value;setDirectLabel(value)}
   const badLabel=directLabel.trim().length>64||/^[#]|[\s|:;,]/.test(directLabel.trim())
   const [history,setHistory]=useState([])
+  const [excelBusy,setExcelBusy]=useState(false)
   const [historyVersion,setHistoryVersion]=useState(0)
   useEffect(()=>{
     if(page!=='accounts')return
@@ -186,7 +187,7 @@ function App(){
           const working=e.assigned.includes(d)
           const name=e.labels?.[d]??e.label, manual=e.manualLimits?.[d]
           const checking=e.autoTribute&&!manual
-          return [d,append({...current,games:0,limit:manual??e.limit,pendingLimit:checking,paused:false,
+          return [d,append({...current,games:e.savedGames??0,limit:manual??e.limit,pendingLimit:checking,paused:false,
             name,label:name,manual:!!manual,nextLimit:null,number:null,total:null,gate:null,active:working,
             status:working?(checking?'Đang kiểm tra nhiệm vụ':'Đang chạy'):'Không có lượt'},working?'Đang kiểm tra tiến độ đã lưu…':'Không còn tài khoản để phân cho máy này.')]
         })))
@@ -204,8 +205,11 @@ function App(){
         setHistoryVersion(v=>v+1)
       }else if(e.kind==='phase'){
         modify(e.device,m=>({...m,status:e.status,gate:e.gate}))
+      }else if(e.kind==='excel'){
+        setExcelBusy(false)
+        setNotice(e.message)
+        setHistoryVersion(v=>v+1)
       }else if(e.kind==='completed'||e.kind==='history'){
-
         setHistoryVersion(v=>v+1)
       }else if(e.kind==='log'){
         modify(e.device,m=>append({...m,games:e.games??m.games},e.text,e.time))
@@ -225,9 +229,9 @@ function App(){
     if(['adb','ports'].includes(key))setDirtyScan(true)
   }
   function navigate(next){setPage(next)}
-  function scan(){
+  function scan(stay=false){
     if(locked||pending.current||!ready)return
-    setScanning(true);setNotice('Đang quét ADB…');setScanError('');setPage('monitor')
+    setScanning(true);setNotice('Đang quét ADB…');setScanError('');if(stay!==true)setPage('monitor')
     return new Promise((resolve,reject)=>{
       pending.current={resolve,reject}
       rpc('scan',{adb:cfg.adb,ports:cfg.ports}).catch(e=>{
@@ -254,16 +258,16 @@ function App(){
       }
     }catch(e){setNotice(e.message)}finally{starting.current=false}
   }
-  async function start(device){
+  async function start(device,account){
     if(scanning||paused||stopping||starting.current||!devices.length||(device?machines[device].active:busy))return
     if(!settingsOK||dirtyScan){setPage('settings');setNotice(dirtyScan?'Hãy quét lại sau khi thay đổi kết nối.':'Kiểm tra lại cấu hình.');return}
     starting.current=true
     try{
       enterLabel('')
       const manualLimits=Object.fromEntries((device?[device]:devices).filter(d=>machines[d].nextLimit).map(d=>[d,machines[d].nextLimit]))
-      setIntent({op:'start',device,manualLimits})
+      setIntent({op:'start',device,manualLimits,account})
       if(!await ask()){setNotice('Đã hủy yêu cầu bắt đầu.');return}
-      await rpc('start',{confirmed:true,direct:true,config:cfg,devices,device,manualLimits,
+      await rpc('start',{confirmed:true,direct:true,config:cfg,devices,device,manualLimits,excelKey:account?.key,
         label:device?labelRef.current.trim():undefined})
     }catch(e){setNotice(e.message)}finally{starting.current=false}
   }
@@ -351,8 +355,14 @@ function App(){
         <p className="helper">{locked?'Có thể chỉnh cấu hình khi bot dừng và quét xong.':!settingsOK?'Nhập ngưỡng từ 0.1 đến 1 và tọa độ nguyên.':dirtyScan?'Đã thay đổi kết nối. Quét lại để cập nhật danh sách máy.':'Thay đổi áp dụng cho lần chạy tiếp theo.'}</p>
       </section>
     </main>}
-    {page==='accounts'&&<AccountHistory rows={history} machines={machines} paused={paused} stopping={stopping}
-      onPause={d=>manage('pause_device',d)}/>}
+    {page==='accounts'&&<AccountHistory rows={history} machines={machines} devices={devices}
+      paused={paused} stopping={stopping} scanning={scanning} excelBusy={excelBusy}
+      rpc={rpc} notify={setNotice} onStart={start} onScan={()=>scan(true)?.catch(()=>{})}
+      onExcel={async(op,data)=>{
+        setExcelBusy(true)
+        try{if(!await rpc(op,data))setExcelBusy(false)}
+        catch(e){setExcelBusy(false);setNotice(e.message)}
+      }} onPause={d=>manage('pause_device',d)}/>}
     <footer>
       <div className="notice" role="status"><i className={busy?'live':''}/><span title={notice}>{notice}</span></div>
       {page==='monitor'&&count>1&&!focus&&<div className="pages">
@@ -372,6 +382,8 @@ function App(){
           'Chỉ áp dụng cho lượt kế tiếp trên máy này. Để trống để bot tự đọc Nhiệm Vụ Tri Ân.'):
           intent.op==='logout'?
           'Bot sẽ dừng trên máy này và đăng xuất tài khoản đang mở. Tiến độ được giữ lại. Hãy về sảnh trước khi đăng xuất.':
+          intent.account?'Xác nhận đã đăng nhập đúng tài khoản '+intent.account.name+' trong game trên máy này. '+
+            (intent.manualLimits?.[intent.device]?'Chạy theo mục tiêu '+intent.manualLimits[intent.device]+' trận.':'Bot sẽ tự đọc Nhiệm Vụ Tri Ân.'):
           intent.manualLimits?.[intent.device]?'Bot sẽ tự tạo tên mới và chạy thử '+intent.manualLimits[intent.device]+' trận, bỏ qua Tri Ân cho lượt này.':
           intent.device?(directLabel.trim()?'Bot sẽ dùng tên bạn chọn và đọc Nhiệm Vụ Tri Ân.':'Bot tự tạo tên riêng cho lượt này và đọc Nhiệm Vụ Tri Ân để chơi số trận còn thiếu.'):
           'Mỗi máy có tên riêng tự sinh. Máy được đặt số trận thủ công sẽ bỏ qua Tri Ân trong lượt này.'}</GlassDialogDescription>
@@ -384,7 +396,7 @@ function App(){
             countText&&<small>Còn chơi {Number(countText)-played} trận. Lượt sau tự động đọc Tri Ân.</small>}
           {!intent.active&&countText&&<button type="button" className="autoReset" onClick={()=>enterCount('')}>Dùng Tri Ân tự động</button>}
         </div>}
-        {intent.op==='start'&&intent.device&&!intent.manualLimits?.[intent.device]&&<details className="resumeName" onToggle={e=>{if(!e.currentTarget.open)enterLabel('')}}>
+        {intent.op==='start'&&!intent.account&&intent.device&&!intent.manualLimits?.[intent.device]&&<details className="resumeName" onToggle={e=>{if(!e.currentTarget.open)enterLabel('')}}>
           <summary>Dùng lại tên cũ (tùy chọn)</summary>
           <div className="matchPrompt"><label className="directName">Tên lượt cũ
             <input autoComplete="off" spellCheck={false} placeholder="Để trống để tự sinh tên" value={directLabel}

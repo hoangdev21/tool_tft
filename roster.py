@@ -1,4 +1,4 @@
-"""FIFO work allocation for display names. No passwords or login tokens."""
+"""Run history, imported account records and legacy display-name queues."""
 import hashlib
 import json
 import os
@@ -85,16 +85,21 @@ def history_db():
     root = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "TFTAutoBot"
     root.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(root / "runs.sqlite3")
+    db.execute("PRAGMA foreign_keys=ON")
     db.execute("""CREATE TABLE IF NOT EXISTS runs (
         task TEXT PRIMARY KEY, name TEXT, device TEXT, target INTEGER,
         games INTEGER, updated INTEGER, status TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS excel_accounts (
+        task TEXT PRIMARY KEY REFERENCES runs(task) ON DELETE CASCADE,
+        name_key TEXT UNIQUE NOT NULL, secret TEXT)""")
     return db
 
 
 def start_run(name, device):
     with closing(history_db()) as db, db:
         row = db.execute("""SELECT task,target FROM runs WHERE name=? AND device=?
-            AND status!='done' ORDER BY updated DESC, rowid DESC LIMIT 1""", (name, device)).fetchone()
+            AND status!='done' AND task NOT IN (SELECT task FROM excel_accounts)
+            ORDER BY updated DESC, rowid DESC LIMIT 1""", (name, device)).fetchone()
         key = row[0] if row else uuid.uuid4().hex
         db.execute("""INSERT INTO runs VALUES (?,?,?,?,0,?, 'Đang chạy')
             ON CONFLICT(task) DO UPDATE SET status='Đang chạy', updated=excluded.updated""",
@@ -121,6 +126,50 @@ def start_generated_runs(numbers, limits):
     return runs
 
 
+def import_accounts(accounts):
+    """Keep the existing row, credentials and progress when a file is imported twice."""
+    added = duplicates = 0
+    with closing(history_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        seen = {row[0] for row in db.execute("SELECT name_key FROM excel_accounts")}
+        now = int(time.time())
+        for name, password in accounts:
+            normalized = unicodedata.normalize("NFC", name).casefold()
+            if normalized in seen:
+                duplicates += 1
+                continue
+            task = uuid.uuid4().hex
+            db.execute("INSERT INTO runs VALUES (?,?, '',0,0,?, 'Chưa chạy')", (task, name, now))
+            db.execute("INSERT INTO excel_accounts VALUES (?,?,?)", (task, normalized, password))
+            seen.add(normalized)
+            added += 1
+    return added, duplicates
+
+
+def start_imported_run(task, device, active, manual=None):
+    with closing(history_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""SELECT name, status, games, target FROM runs
+                            JOIN excel_accounts USING(task) WHERE task=?""", (task,)).fetchone()
+        if not row or task in active or row[1] == "done":
+            raise ValueError("Tài khoản không còn sẵn sàng. Hãy xem lại bảng.")
+        name, _, games, target = row
+        if manual is not None and manual <= games:
+            raise ValueError(f"Tổng số trận phải lớn hơn {games} trận đã chơi.")
+        target = manual or target
+        db.execute("UPDATE runs SET device=?,status='Đang chạy',updated=?,target=? WHERE task=?",
+                   (device, int(time.time()), target, task))
+        return name, games, target
+
+
+def account_password(key):
+    with closing(history_db()) as db:
+        row = db.execute("SELECT secret FROM excel_accounts WHERE task=?", (key,)).fetchone()
+        if not row:
+            raise ValueError("Tài khoản không còn trong danh sách.")
+        return row[0]
+
+
 def update_run(key, games, status, target=None):
     with closing(history_db()) as db, db:
         db.execute("UPDATE runs SET status=?, games=?, updated=?, target=COALESCE(?,target) WHERE task=?",
@@ -130,12 +179,40 @@ def update_run(key, games, status, target=None):
 def history(active):
     with closing(history_db()) as db:
         db.row_factory = sqlite3.Row
-        rows = [dict(row) for row in db.execute("SELECT rowid AS id, * FROM runs ORDER BY updated DESC, rowid DESC")]
+        rows = [dict(row) for row in db.execute("""
+            SELECT r.rowid AS id, r.*, a.task IS NOT NULL AS imported,
+                   a.secret IS NOT NULL AS hasSecret
+            FROM runs r LEFT JOIN excel_accounts a ON a.task=r.task
+            ORDER BY r.updated DESC, CASE WHEN r.status='Chưa chạy' THEN r.rowid ELSE -r.rowid END""")]
     for row in rows:
-        row["active"] = row.pop("task") in active
+        row["key"] = row.pop("task")
+        row["active"] = row["key"] in active
         if not row["active"] and row["status"] in ("Đang chạy", "Đang đăng xuất"):
             row["status"] = "Đã dừng"
     return rows
+
+
+def delete_runs(keys, active, *, all_rows=False):
+    if not keys or not all(isinstance(k, str) for k in keys):
+        raise ValueError("Chưa chọn tài khoản.")
+    selected = set(keys)
+    if selected.intersection(active):
+        raise ValueError("Hãy dừng máy trước khi xóa tài khoản đang chạy.")
+    with closing(history_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = {r[0] for r in db.execute("SELECT task FROM runs")}
+        if not selected <= existing or (all_rows and existing != selected):
+            raise ValueError("Danh sách đã thay đổi. Hãy xem lại trước khi xóa.")
+        db.executemany("DELETE FROM runs WHERE task=?", ((key,) for key in selected))
+    # State files contain only the numeric steps for a particular run.
+    root = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "TFTAutoBot" / "accounts"
+    for key in selected:
+        if re.fullmatch(r"[0-9a-f]{32}", key):
+            try:
+                (root / (key + ".json")).unlink(missing_ok=True)
+            except OSError:
+                pass
+    return len(selected)
 
 
 class Roster:

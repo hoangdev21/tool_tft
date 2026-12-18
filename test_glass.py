@@ -219,10 +219,10 @@ class GlassTests(unittest.TestCase):
                 self.wait(lambda: self.js("document.querySelector('.assignment b')?.innerText==='Nau#VN'"))
                 self.click("header [role=radio]",2)
                 self.wait(lambda:self.js("document.querySelector('.historyRow')?.innerText.includes('Nau#VN')"))
-                self.assertNotIn("done",self.js("document.querySelector('.historyRow').innerText"))
+                self.assertNotIn("Hoàn tất",self.js("document.querySelector('.historyRow').innerText"))
                 release.set()
                 self.wait(lambda: not self.b.running)
-                self.wait(lambda:self.js("document.querySelector('.historyRow')?.innerText.includes('done')"))
+                self.wait(lambda:self.js("document.querySelector('.historyRow')?.innerText.includes('Hoàn tất')"))
                 self.snap("account_history")
                 rows=gui.Bridge(None).dispatch({"op":"history"})
                 self.assertEqual([(r["name"],r["device"],r["games"],r["status"]) for r in rows],
@@ -474,7 +474,7 @@ class GlassTests(unittest.TestCase):
             self.b.dispatch({"op":"save","text":"An hidden"})
 
     def test_account_history_colors_filters_and_layout(self):
-        rows=[dict(id=i+1,name=name,device="127.0.0.1:"+str(16416+i%2*32),
+        rows=[dict(id=i+1,key=str(i+1),name=name,device="127.0.0.1:"+str(16416+i%2*32),
                    games=games,target=goal,status=status,updated=1797583000-i*60)
               for i,(name,games,goal,status) in enumerate([
                   ("MayXanh#VN",1,3,"Đang chạy"),("GioMua",3,4,"Đang chạy"),
@@ -490,9 +490,9 @@ class GlassTests(unittest.TestCase):
             self.assertEqual(len(set(colors)),5)
             self.assertEqual(colors[0],colors[4])
             self.snap("history_dark")
-            self.click(".historyFilters button",2)
+            self.click(".historyFilters button.state2")
             self.wait(lambda:self.js("document.querySelectorAll('.historyRow').length===2"))
-            self.assertTrue(self.js("Array.from(document.querySelectorAll('.historyRow')).every(el=>el.innerText.includes('done'))"))
+            self.assertTrue(self.js("Array.from(document.querySelectorAll('.historyRow')).every(el=>el.innerText.includes('Hoàn tất'))"))
             self.click(".historyFilters button",0)
             self.w.resize(760,540)
             self.click("button[title='Sáng']")

@@ -1,6 +1,11 @@
 acc.txt
 acc.txt.tmp
 accounts.txt
+*.xlsx
+*.xls
+*.xlsm
+*.sqlite3*
+*.csv
 .env
 .env.*
 !.env.example

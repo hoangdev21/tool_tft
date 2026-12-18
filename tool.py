@@ -397,7 +397,7 @@ class AutoBot:
         self.started = None
         self.action = 0
         self.result_seen = False
-        self.sotran = 0
+        self.sotran = self.config.get("saved_games", 0)
         try:
             data = json.loads(self._state_path().read_text(encoding="utf-8"))
             if data["device"] != self.port:
